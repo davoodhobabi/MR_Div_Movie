@@ -54,6 +54,10 @@ type CatalogContextValue = {
 
 const CatalogContext = createContext<CatalogContextValue | null>(null);
 
+function cacheHasGenres(items: IndexedCatalogItem[]): boolean {
+  return items.some((item) => (item.genres?.length ?? 0) > 0);
+}
+
 function normalizeCachedItems(items: IndexedCatalogItem[]): IndexedCatalogItem[] {
   const out: IndexedCatalogItem[] = [];
   for (const item of items) {
@@ -95,11 +99,16 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
       const version = await fetchCatalogVersion();
       if (stale()) return;
       const revision = await getMeta('catalog_revision');
-      if (revision === version.revision && (cached.length > 0 || version.count === 0)) {
+      const genresReady = cacheHasGenres(cached);
+      if (
+        revision === version.revision &&
+        (cached.length > 0 || version.count === 0) &&
+        genresReady
+      ) {
         setStatus('ready');
         return;
       }
-      const etag = await getMeta('catalog_etag');
+      const etag = genresReady ? await getMeta('catalog_etag') : null;
       const index = await fetchCatalogIndex(etag);
       if (stale()) return;
       if (index.notModified) {

@@ -114,6 +114,9 @@ function openCatalogDb({ readOnly = false } = {}) {
   if (!names.has('latest_season')) {
     db.exec('ALTER TABLE title_meta ADD COLUMN latest_season INTEGER');
   }
+  if (!names.has('original_language')) {
+    db.exec('ALTER TABLE title_meta ADD COLUMN original_language TEXT');
+  }
   const itemColumns = db.prepare('PRAGMA table_info(items)').all();
   const itemNames = new Set(itemColumns.map((column) => column.name));
   if (!itemNames.has('fresh_at')) {

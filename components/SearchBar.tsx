@@ -11,7 +11,7 @@ import {
 import { strings } from '../constants/strings';
 import { colors, fonts, radii, spacing } from '../constants/theme';
 import { useTvMenuFocus } from '../context/TvMenuFocus';
-import { Glass } from './Glass';
+import { Glass, glassBorder } from './Glass';
 import { isAndroidTv, useTvFocus } from '../lib/tv';
 
 type SearchBarProps = {
@@ -57,10 +57,8 @@ export function SearchBar({
   };
 
   return (
-    <Glass
-      intensity={focused ? 58 : 48}
-      style={[styles.container, focused && styles.focused]}
-    >
+    <View style={[styles.shell, focused && styles.focused]}>
+      <Glass pointerEvents="none" intensity={focused ? 58 : 48} style={styles.blur} />
       <View style={styles.iconWrap}>
         <Ionicons name="search" size={20} color={colors.accent} />
       </View>
@@ -98,25 +96,35 @@ export function SearchBar({
           <Ionicons name="close-circle" size={20} color={colors.textMuted} />
         </Pressable>
       ) : null}
-    </Glass>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  shell: {
+    position: 'relative',
+    overflow: 'hidden',
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: radii.search,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: glassBorder,
     paddingHorizontal: spacing.md,
     minHeight: 58,
     width: '100%',
     alignSelf: 'stretch',
     gap: spacing.sm,
   },
+  blur: {
+    ...StyleSheet.absoluteFillObject,
+    borderWidth: 0,
+    zIndex: 0,
+  },
   focused: {
     borderColor: 'rgba(229, 9, 20, 0.45)',
   },
   iconWrap: {
+    zIndex: 1,
     width: 34,
     height: 34,
     borderRadius: 17,
@@ -125,14 +133,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   input: {
+    zIndex: 1,
     flex: 1,
     fontSize: 16,
     color: colors.text,
     paddingVertical: spacing.sm,
     fontFamily: fonts.regular,
     writingDirection: 'rtl',
+    outlineStyle: 'none',
+    outlineWidth: 0,
   },
   clear: {
+    zIndex: 1,
     padding: 2,
   },
 });

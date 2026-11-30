@@ -50,6 +50,10 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+.gradle-home/
+
+# local HLS remux cache
+lib/catalog/tmp/
 
 .tmp-py/
 *.apk

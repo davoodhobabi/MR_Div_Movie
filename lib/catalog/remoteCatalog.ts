@@ -87,6 +87,10 @@ export function normalizeCatalogItem(raw: unknown): IndexedCatalogItem | null {
     addedAt: typeof row.addedAt === 'string' ? row.addedAt : null,
     updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : null,
     details: normalizeDetails(row.details, row.imdbId),
+    genres: Array.isArray(row.genres)
+      ? row.genres.filter((genre): genre is string => typeof genre === 'string' && genre.length > 0)
+      : undefined,
+    runtime: typeof row.runtime === 'number' && row.runtime > 0 ? row.runtime : undefined,
   };
 }
 

@@ -16,6 +16,7 @@ export default function MoviesScreen() {
           title={strings.moviesTitle}
           emptyIcon="film-outline"
           emptyTitle={strings.moviesEmpty}
+          showFilters
         />
       </SafeAreaView>
     </GlassScreen>

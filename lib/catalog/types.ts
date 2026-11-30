@@ -64,6 +64,8 @@ export type CatalogItem = {
   /** When its download links last changed in our catalog. */
   updatedAt?: string | null;
   details?: CatalogDetails | null;
+  genres?: string[];
+  runtime?: number | null;
 };
 
 export type IndexedCatalogItem = CatalogItem & {

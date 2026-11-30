@@ -57,6 +57,13 @@ import {
   readWebSubtitles,
   selectWebSubtitle,
 } from '../lib/player/webSubtitleTracks';
+import {
+  canNativeIosFullscreen,
+  enterNativeIosFullscreen,
+  exitNativeIosFullscreen,
+  isNativeIosFullscreen,
+  videoElementIn,
+} from './VideoPlayer.logical';
 import { WebPlayerControls } from './WebPlayerControls';
 
 const useCustomControls = Platform.OS === 'web' || Platform.OS === 'android';
@@ -656,6 +663,14 @@ export function VideoPlayer({
     const mine = boxRef.current as unknown as HTMLElement & {
       webkitRequestFullscreen?: () => Promise<void> | void;
     };
+    const video = videoElementIn(mine);
+    if (canNativeIosFullscreen(video)) {
+      if (isNativeIosFullscreen(video)) {
+        exitNativeIosFullscreen(video);
+        return;
+      }
+      if (enterNativeIosFullscreen(video)) return;
+    }
     const active =
       document.fullscreenElement ||
       (document as Document & { webkitFullscreenElement?: Element | null })
@@ -825,7 +840,15 @@ export function VideoPlayer({
             onPress={() => {
               setError(null);
               setLoading(true);
-              player.play();
+              try {
+                player.replace(sourceUrl);
+                player.play();
+              } catch {
+                setLoading(false);
+                setError(
+                  webHls ? strings.playbackWebRemuxFailed : strings.playbackFailed,
+                );
+              }
             }}
             style={({ pressed }) => [
               styles.retryBtn,

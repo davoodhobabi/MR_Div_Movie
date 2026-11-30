@@ -203,17 +203,20 @@ function tmdbHeaders(auth) {
   return headers;
 }
 
+function hitFrom(row, mediaType) {
+  if (!row?.id) return null;
+  const originalLanguage =
+    typeof row.original_language === 'string' && row.original_language
+      ? row.original_language
+      : null;
+  return { mediaType, id: row.id, originalLanguage };
+}
+
 function pickHit(body, preferSeries) {
   const movies = Array.isArray(body?.movie_results) ? body.movie_results : [];
   const shows = Array.isArray(body?.tv_results) ? body.tv_results : [];
-  if (preferSeries) {
-    if (shows[0]?.id) return { mediaType: 'tv', id: shows[0].id };
-    if (movies[0]?.id) return { mediaType: 'movie', id: movies[0].id };
-    return null;
-  }
-  if (movies[0]?.id) return { mediaType: 'movie', id: movies[0].id };
-  if (shows[0]?.id) return { mediaType: 'tv', id: shows[0].id };
-  return null;
+  if (preferSeries) return hitFrom(shows[0], 'tv') || hitFrom(movies[0], 'movie');
+  return hitFrom(movies[0], 'movie') || hitFrom(shows[0], 'tv');
 }
 
 function translationOverview(details, lang) {
@@ -312,6 +315,9 @@ async function fetchTmdb(imdbId, preferSeries, auth) {
     cast: pickCast(details),
     posterPath: details.poster_path || null,
     backdropPath: details.backdrop_path || null,
+    originalLanguage:
+      hit.originalLanguage ||
+      (typeof details.original_language === 'string' ? details.original_language : null),
     ...pickRelease(details, hit.mediaType),
   };
 }
@@ -491,8 +497,8 @@ const UPSERT_META = `
   INSERT INTO title_meta (
     imdb_id, tmdb_id, media_type, overview_fa, overview_en, runtime,
     genres_json, director_json, cast_json, poster_path, backdrop_path,
-    fetched_at, status, released_on, latest_season
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    fetched_at, status, released_on, latest_season, original_language
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(imdb_id) DO UPDATE SET
     tmdb_id = excluded.tmdb_id,
     media_type = excluded.media_type,
@@ -507,7 +513,8 @@ const UPSERT_META = `
     fetched_at = excluded.fetched_at,
     status = excluded.status,
     released_on = COALESCE(excluded.released_on, title_meta.released_on),
-    latest_season = COALESCE(excluded.latest_season, title_meta.latest_season)
+    latest_season = COALESCE(excluded.latest_season, title_meta.latest_season),
+    original_language = COALESCE(excluded.original_language, title_meta.original_language)
 `;
 
 async function enrichTmdb(db, auth, limit) {
@@ -547,6 +554,7 @@ async function enrichTmdb(db, auth, limit) {
         meta.status,
         meta.releasedOn || null,
         meta.latestSeason ?? null,
+        meta.originalLanguage || null,
       );
       if (meta.status === 'ok') ok += 1;
       else missing += 1;
@@ -559,6 +567,53 @@ async function enrichTmdb(db, auth, limit) {
     }
   }
   return rows.map((row) => row.imdbId);
+}
+
+async function fillAnimeLanguages(db, auth) {
+  const rows = db
+    .prepare(
+      `SELECT i.imdb_id AS imdbId, i.type AS type
+       FROM items i
+       JOIN title_meta m ON m.imdb_id = i.imdb_id
+       WHERE m.original_language IS NULL
+         AND m.genres_json LIKE '%"Animation"%'`,
+    )
+    .all();
+  log('anime languages due', rows.length);
+  if (!rows.length) return;
+  const save = db.prepare(
+    'UPDATE title_meta SET original_language = ? WHERE imdb_id = ?',
+  );
+  const headers = tmdbHeaders(auth);
+  let marked = 0;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    let language = '-';
+    try {
+      const found = await fetchJsonRetry(
+        tmdbUrl(
+          `/find/${encodeURIComponent(row.imdbId)}`,
+          { external_source: 'imdb_id' },
+          auth,
+        ),
+        headers,
+      );
+      const hit = pickHit(found, row.type === 'series');
+      if (hit?.originalLanguage) language = hit.originalLanguage;
+    } catch (err) {
+      log(
+        'anime language fail',
+        row.imdbId,
+        err instanceof Error ? err.message : String(err),
+      );
+      continue;
+    }
+    save.run(language, row.imdbId);
+    if (language === 'ja') marked += 1;
+    if ((i + 1) % 100 === 0 || i + 1 === rows.length) {
+      log('anime languages', `${i + 1}/${rows.length}`, `ja=${marked}`);
+    }
+  }
 }
 
 async function loadArchiveText() {
@@ -655,6 +710,7 @@ async function main() {
   }
 
   const touched = await enrichTmdb(db, auth, Number.isFinite(limit) ? limit : 0);
+  await fillAnimeLanguages(db, auth);
   if (!skipWikipedia) {
     await fillPersianPlots(db, null);
     await localizePeopleCredits(db, touched.length ? touched : null);

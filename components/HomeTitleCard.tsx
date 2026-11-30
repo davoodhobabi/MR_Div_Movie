@@ -9,6 +9,8 @@ import { catalogScores } from '../lib/catalog/rating';
 import { isSeriesItem, type CatalogItem } from '../lib/catalog/types';
 import { ltrProps, ltrStyle } from '../lib/rtl';
 import { useIsTv, useTvFocus } from '../lib/tv';
+import { homeTitleGenreTags } from './HomeTitleCard.logical';
+import { homeTitleCardStyles } from './HomeTitleCard.style';
 import { PosterImage } from './PosterImage';
 
 const POSTER_WIDTH = 140;
@@ -29,6 +31,7 @@ type HomeTitleCardProps = {
   lite?: boolean;
   /** When false, poster network work is deferred until the cell is visible. */
   active?: boolean;
+  genreTags?: boolean;
 };
 
 function HomeTitleCardInner({
@@ -43,6 +46,7 @@ function HomeTitleCardInner({
   onRemoveWatching,
   lite = true,
   active = true,
+  genreTags = false,
 }: HomeTitleCardProps) {
   const posterUrl = usePosterUrl(item, active);
   const posterTargetRef = useRef<View | null>(null);
@@ -57,6 +61,7 @@ function HomeTitleCardInner({
   const frameHeight = PixelRatio.roundToNearestPixel(frameWidth * POSTER_ASPECT);
   const persian = item.titleFa?.trim();
   const kind = isSeriesItem(item) ? strings.series : strings.movie;
+  const tags = genreTags ? homeTitleGenreTags(item) : [];
   const year =
     item.year != null
       ? item.year.toLocaleString('fa-IR', { useGrouping: false })
@@ -178,7 +183,28 @@ function HomeTitleCardInner({
         <View style={styles.overlay} pointerEvents="box-none">
           <View style={styles.badges} pointerEvents="box-none">
             <View style={styles.markSpacer} />
-            {useLite ? (
+            {genreTags ? (
+              <View style={homeTitleCardStyles.genreTags}>
+                {tags.map((tag) =>
+                  useLite ? (
+                    <View key={tag} style={[styles.kindChip, styles.kindChipLite]}>
+                      <Text style={styles.kindText}>{tag}</Text>
+                    </View>
+                  ) : (
+                    <BlurView
+                      key={tag}
+                      blurTarget={posterTargetRef}
+                      intensity={40}
+                      tint="dark"
+                      blurMethod="dimezisBlurView"
+                      style={styles.kindChip}
+                    >
+                      <Text style={styles.kindText}>{tag}</Text>
+                    </BlurView>
+                  ),
+                )}
+              </View>
+            ) : useLite ? (
               <View style={[styles.kindChip, styles.kindChipLite]}>
                 <Text style={styles.kindText}>{kind}</Text>
               </View>

@@ -127,7 +127,43 @@ function mapCredit(raw) {
   };
 }
 
+const ANIME_GENRE = 'انیمه';
+
+function isAnime(genresJson, language) {
+  if (language !== 'ja') return false;
+  let genres = [];
+  try {
+    genres = JSON.parse(genresJson || '[]');
+  } catch {
+    genres = [];
+  }
+  return (
+    Array.isArray(genres) &&
+    genres.some((name) => String(name).toLowerCase() === 'animation')
+  );
+}
+
+function catalogGenres(genresJson, language) {
+  const names = [];
+  try {
+    const parsed = JSON.parse(genresJson || '[]');
+    if (Array.isArray(parsed)) {
+      for (const name of parsed) {
+        if (typeof name !== 'string') continue;
+        const label = persianGenre(name.trim());
+        if (label && !names.includes(label)) names.push(label);
+      }
+    }
+  } catch {
+    names.length = 0;
+  }
+  if (isAnime(genresJson, language) && !names.includes(ANIME_GENRE)) names.push(ANIME_GENRE);
+  return names;
+}
+
 function indexRow(row) {
+  const genres = catalogGenres(row.genres_json, row.original_language);
+  const runtime = Number(row.runtime);
   return {
     index: row.sort_index,
     title: row.title,
@@ -141,17 +177,28 @@ function indexRow(row) {
     posterUrl: imdbPosterRel(row.imdb_id),
     urls: [],
     sourcesLoaded: false,
+    ...(genres.length ? { genres } : {}),
+    ...(Number.isFinite(runtime) && runtime > 0 ? { runtime } : {}),
   };
 }
 
 function loadIndex(conn) {
   const revision = getState(conn, 'revision') || '0';
-  const etag = `"${revision}"`;
+  const etag = `"${revision}:g1"`;
   if (indexCache && indexCache.revision === revision) return indexCache;
+  const metaNames = new Set(
+    conn.prepare('PRAGMA table_info(title_meta)').all().map((column) => column.name),
+  );
+  const genresSql = metaNames.has('genres_json') ? 'm.genres_json' : 'NULL AS genres_json';
+  const languageSql = metaNames.has('original_language')
+    ? 'm.original_language'
+    : 'NULL AS original_language';
+  const runtimeSql = metaNames.has('runtime') ? 'm.runtime' : 'NULL AS runtime';
   const rows = conn
     .prepare(
       `SELECT i.sort_index, i.title, i.title_fa, i.year, i.imdb_id, i.type,
-              i.imdb_votes, i.imdb_rating, i.search_key, m.poster_path
+              i.imdb_votes, i.imdb_rating, i.search_key,
+              ${genresSql}, ${languageSql}, ${runtimeSql}
        FROM items i
        LEFT JOIN title_meta m ON m.imdb_id = i.imdb_id
        ORDER BY i.sort_index`,
@@ -310,16 +357,7 @@ function loadTitle(conn, imdbId) {
   let cast = [];
   let director = null;
   if (meta) {
-    try {
-      const parsed = JSON.parse(meta.genres_json || '[]');
-      if (Array.isArray(parsed)) {
-        genres = parsed
-          .filter((name) => typeof name === 'string')
-          .map((name) => persianGenre(name.trim()));
-      }
-    } catch {
-      genres = [];
-    }
+    genres = catalogGenres(meta.genres_json, meta.original_language);
     try {
       const parsed = JSON.parse(meta.cast_json || '[]');
       if (Array.isArray(parsed)) {

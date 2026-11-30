@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 
 export const WEB_DEV_PROXY_PORT = 8787;
+export const WEB_DEV_HOST_PORT = 3000;
 
 /** Production Iran Node host that runs ffmpeg remux (must not go through Vercel). */
 const IRAN_STREAM_ORIGIN = (
@@ -32,7 +33,7 @@ export function webCatalogApiUrl(path: string, targetUrl: string): string {
   return rel;
 }
 
-/** Catalog JSON. Same origin on the Iran host; otherwise the stream origin. */
+/** Catalog JSON. Local host in web dev, same origin on the Iran host, otherwise the stream origin. */
 export function catalogApiUrl(path: string): string {
   const rel = path.startsWith('/') ? path : `/${path}`;
   if (
@@ -41,6 +42,15 @@ export function catalogApiUrl(path: string): string {
     isIranAppHost(window.location.hostname)
   ) {
     return rel;
+  }
+  if (
+    typeof __DEV__ !== 'undefined' &&
+    __DEV__ &&
+    Platform.OS === 'web' &&
+    typeof window !== 'undefined'
+  ) {
+    const { protocol, hostname } = window.location;
+    return `${protocol}//${hostname}:${WEB_DEV_HOST_PORT}${rel}`;
   }
   return `${IRAN_STREAM_ORIGIN}${rel}`;
 }
@@ -82,9 +92,8 @@ export function resolveProfilePhotoUrl(
   name: string,
 ): string | null {
   const raw = typeof profileUrl === 'string' ? profileUrl.trim() : '';
-  if (raw && /\/api\/profile-image\?/i.test(raw)) {
-    return proxiedImageUrl(raw.startsWith('/') ? raw : `/${raw}`);
-  }
+  if (/^https?:\/\//i.test(raw) && /\/api\/profile-image\?/i.test(raw)) return raw;
+  if (raw.startsWith('/api/profile-image?')) return proxiedImageUrl(raw);
   return profileImageProxyUrl(name);
 }
 

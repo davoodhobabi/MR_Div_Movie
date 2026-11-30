@@ -16,6 +16,7 @@ export default function SeriesScreen() {
           title={strings.seriesTitle}
           emptyIcon="tv-outline"
           emptyTitle={strings.seriesEmpty}
+          showFilters
         />
       </SafeAreaView>
     </GlassScreen>

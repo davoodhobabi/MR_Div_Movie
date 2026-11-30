@@ -19,6 +19,7 @@ const { handlePosterImage } = require('./imdbPoster.cjs');
 const { handleTmdbImage } = require('./tmdbImage.cjs');
 const { handleProfileImage } = require('./profileImage.cjs');
 const { handleCatalog } = require('./catalogApi.cjs');
+const { startCatalogSchedule } = require('./catalogSchedule.cjs');
 
 const PORT = Number(process.env.PORT || 3000);
 const DIST = path.join(__dirname, 'dist');
@@ -231,4 +232,5 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   log(`listening http://0.0.0.0:${PORT}`);
+  startCatalogSchedule();
 });
