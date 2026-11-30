@@ -15,6 +15,8 @@ export type SeriesQualityOption = {
   folderUrl: string;
   episodeCount?: number;
   avgSizeLabel?: string;
+  /** Filled by the catalog crawl so the episode page does not wait on the folder. */
+  episodes?: FolderEpisode[];
 };
 
 export type SeriesSeason = {
@@ -28,6 +30,21 @@ export type FolderEpisode = {
   size?: string;
 };
 
+export type CatalogCredit = {
+  name: string;
+  character?: string | null;
+  profileUrl?: string | null;
+};
+
+export type CatalogDetails = {
+  overview?: string | null;
+  runtime?: number | null;
+  genres?: string[];
+  director?: CatalogCredit | null;
+  cast?: CatalogCredit[];
+  backdropUrl?: string | null;
+};
+
 export type CatalogItem = {
   index: number;
   title: string;
@@ -39,6 +56,14 @@ export type CatalogItem = {
   imdbRating: number | null;
   urls: CatalogSource[];
   seasons?: SeriesSeason[];
+  posterUrl?: string | null;
+  /** False on the list payload; true after `/api/catalog/title`. */
+  sourcesLoaded?: boolean;
+  /** When this title first entered our catalog. */
+  addedAt?: string | null;
+  /** When its download links last changed in our catalog. */
+  updatedAt?: string | null;
+  details?: CatalogDetails | null;
 };
 
 export type IndexedCatalogItem = CatalogItem & {

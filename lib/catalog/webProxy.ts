@@ -6,7 +6,7 @@ export const WEB_DEV_PROXY_PORT = 8787;
 const IRAN_STREAM_ORIGIN = (
   typeof process !== 'undefined' && process.env?.EXPO_PUBLIC_STREAM_ORIGIN
     ? process.env.EXPO_PUBLIC_STREAM_ORIGIN
-    : 'http://movie.mr-div.ir'
+    : 'https://movie.mr-div.ir'
 ).replace(/\/$/, '');
 
 function isIranAppHost(hostname: string) {
@@ -32,6 +32,89 @@ export function webCatalogApiUrl(path: string, targetUrl: string): string {
   return rel;
 }
 
+/** Catalog JSON. Same origin on the Iran host; otherwise the stream origin. */
+export function catalogApiUrl(path: string): string {
+  const rel = path.startsWith('/') ? path : `/${path}`;
+  if (
+    Platform.OS === 'web' &&
+    typeof window !== 'undefined' &&
+    isIranAppHost(window.location.hostname)
+  ) {
+    return rel;
+  }
+  return `${IRAN_STREAM_ORIGIN}${rel}`;
+}
+
+/**
+ * Image bytes are always loaded from our host. Browsers in Iran cannot
+ * reach image.tmdb.org or Amazon, and a failed direct URL hides the poster.
+ */
+export function proxiedImageUrl(pathWithQuery: string): string {
+  const rel = pathWithQuery.startsWith('/') ? pathWithQuery : `/${pathWithQuery}`;
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    const { protocol, hostname } = window.location;
+    if (typeof __DEV__ !== 'undefined' && __DEV__) {
+      return `${protocol}//${hostname}:${WEB_DEV_PROXY_PORT}${rel}`;
+    }
+    if (isIranAppHost(hostname)) return rel;
+  }
+  return `${IRAN_STREAM_ORIGIN}${rel}`;
+}
+
+const IMDB_ID_RE = /^tt\d{5,}$/i;
+
+/** Title posters — always IMDb bytes via our host (never TMDB). */
+export function imdbPosterProxyUrl(imdbId: string | null | undefined): string | null {
+  const id = typeof imdbId === 'string' ? imdbId.trim() : '';
+  if (!IMDB_ID_RE.test(id)) return null;
+  return proxiedImageUrl(`/api/poster-image?id=${encodeURIComponent(id)}`);
+}
+
+/** Cast/director headshots (Wikipedia thumbnail on our host). */
+export function profileImageProxyUrl(name: string | null | undefined): string | null {
+  const value = typeof name === 'string' ? name.trim() : '';
+  if (!value) return null;
+  return proxiedImageUrl(`/api/profile-image?name=${encodeURIComponent(value)}`);
+}
+
+export function resolveProfilePhotoUrl(
+  profileUrl: string | null | undefined,
+  name: string,
+): string | null {
+  const raw = typeof profileUrl === 'string' ? profileUrl.trim() : '';
+  if (raw && /\/api\/profile-image\?/i.test(raw)) {
+    return proxiedImageUrl(raw.startsWith('/') ? raw : `/${raw}`);
+  }
+  return profileImageProxyUrl(name);
+}
+
+/** Turn a TMDB image URL into our proxy. Other http(s) URLs pass through. */
+export function tmdbImageProxyUrl(
+  remoteUrl: string | null | undefined,
+  imdbId?: string | null,
+): string | null {
+  if (!remoteUrl || typeof remoteUrl !== 'string') return null;
+  let url: URL;
+  try {
+    url = new URL(remoteUrl);
+  } catch {
+    return null;
+  }
+  if (!/^image\.tmdb\.org$/i.test(url.hostname)) {
+    if (/media-amazon\.com|media-imdb\.com/i.test(url.hostname)) return null;
+    if (/^https?:$/i.test(url.protocol)) return remoteUrl;
+    return null;
+  }
+  const match = url.pathname.match(/^\/t\/p\/([A-Za-z0-9]+)(\/[A-Za-z0-9._~-]+)$/);
+  if (!match) return null;
+  let query = `/api/tmdb-image?size=${encodeURIComponent(match[1])}&path=${encodeURIComponent(match[2])}`;
+  const id = typeof imdbId === 'string' ? imdbId.trim() : '';
+  if (/^tt\d{5,}$/i.test(id)) {
+    query += `&imdb=${encodeURIComponent(id)}`;
+  }
+  return proxiedImageUrl(query);
+}
+
 /**
  * Long-lived MKV→fMP4 remux stream. Always targets the Iran Node process
  * (or local sidecar in dev) — never a buffered Vercel serverless function.
@@ -48,6 +131,20 @@ export function webMediaStreamUrl(targetUrl: string): string {
   if (isIranAppHost(hostname)) {
     return rel;
   }
+  return `${IRAN_STREAM_ORIGIN}${rel}`;
+}
+
+/** Header probe: last Persian subtitle time, used as the credits mark. */
+export function mediaCreditsUrl(targetUrl: string): string {
+  const rel = `/api/media-credits?url=${encodeURIComponent(targetUrl)}`;
+  if (Platform.OS !== 'web') return `${IRAN_STREAM_ORIGIN}${rel}`;
+  if (typeof window === 'undefined') return rel;
+
+  const { protocol, hostname } = window.location;
+  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    return `${protocol}//${hostname}:${WEB_DEV_PROXY_PORT}${rel}`;
+  }
+  if (isIranAppHost(hostname)) return rel;
   return `${IRAN_STREAM_ORIGIN}${rel}`;
 }
 

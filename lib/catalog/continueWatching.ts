@@ -17,6 +17,8 @@ export type ContinueWatchingEntry = {
   position: number;
   duration: number;
   updatedAt: number;
+  episodeIndex?: number;
+  episodeCount?: number;
 };
 
 export function isUnfinished(position: number, duration: number): boolean {
@@ -27,6 +29,12 @@ export function isUnfinished(position: number, duration: number): boolean {
     if (ratio < MIN_RATIO && position < 45) return false;
   }
   return true;
+}
+
+function positiveInt(value: unknown): number | undefined {
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isInteger(n) || n < 1) return undefined;
+  return n;
 }
 
 function parseEntries(raw: string | null): ContinueWatchingEntry[] {
@@ -64,6 +72,8 @@ function parseEntries(raw: string | null): ContinueWatchingEntry[] {
         duration: Number.isFinite(duration) ? duration : 0,
         updatedAt:
           typeof item.updatedAt === 'number' ? item.updatedAt : Date.now(),
+        episodeIndex: positiveInt(item.episodeIndex),
+        episodeCount: positiveInt(item.episodeCount),
       });
     }
     return entries;
@@ -94,11 +104,24 @@ export function upsertContinueWatching(
   entries: ContinueWatchingEntry[],
   next: ContinueWatchingEntry,
 ): ContinueWatchingEntry[] {
+  const previous = entries.find((item) => item.imdbId === next.imdbId);
   const rest = entries.filter((item) => item.imdbId !== next.imdbId);
   if (!isUnfinished(next.position, next.duration)) {
     return rest;
   }
-  return [next, ...rest].slice(0, MAX_ENTRIES);
+  const episodeIndex = next.episodeIndex ?? previous?.episodeIndex;
+  const episodeCount = next.episodeCount ?? previous?.episodeCount;
+  return [
+    {
+      ...next,
+      episodeIndex,
+      episodeCount:
+        episodeIndex && episodeCount && episodeIndex <= episodeCount
+          ? episodeCount
+          : undefined,
+    },
+    ...rest,
+  ].slice(0, MAX_ENTRIES);
 }
 
 export function removeContinueWatching(

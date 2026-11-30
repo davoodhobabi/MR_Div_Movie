@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useIsFocused } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View, ActivityIndicator, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFloatingTabBarPadding } from '../../lib/tabBarInset';
 import { BrandLogo } from '../../components/BrandLogo';
 import { Glass } from '../../components/Glass';
+import { FreshCarousel } from '../../components/FreshCarousel';
 import { HomeCarousel } from '../../components/HomeCarousel';
 import { HomeTitleCard } from '../../components/HomeTitleCard';
 import { SupportReminderModal } from '../../components/SupportReminderModal';
@@ -18,9 +19,10 @@ import {
   markSupportReminderSeen,
   shouldShowSupportReminder,
 } from '../../lib/supportReminder';
+import { fetchFresh, type FreshItem } from '../../lib/catalog/fresh';
 import { compareByImdbRating } from '../../lib/catalog/rating';
 import type { ContinueWatchingEntry } from '../../lib/catalog/continueWatching';
-import type { IndexedCatalogItem } from '../../lib/catalog/types';
+import { isSeriesItem, type IndexedCatalogItem } from '../../lib/catalog/types';
 import { useIsTv } from '../../lib/tv';
 
 const FAVORITE_CAROUSEL_LIMIT = 5;
@@ -33,6 +35,8 @@ type WatchingRow = {
 export default function HomeScreen() {
   const {
     count,
+    status,
+    refresh,
     movies,
     series,
     favorites,
@@ -42,6 +46,7 @@ export default function HomeScreen() {
     toggleFavorite,
   } = useCatalog();
   const [supportOpen, setSupportOpen] = useState(false);
+  const [fresh, setFresh] = useState<FreshItem[]>([]);
   const homeFocused = useIsFocused();
   const tabBarPad = useFloatingTabBarPadding();
   const { isTablet, isDesktop, gutter, posterWidth } = useLayout();
@@ -72,7 +77,27 @@ export default function HomeScreen() {
     () => [...series].sort(compareByImdbRating).slice(0, shelfLimit),
     [series, shelfLimit],
   );
-  const tagline = strings.catalogReady(count.toLocaleString('fa-IR'));
+  const tagline =
+    status === 'loading' && count === 0
+      ? strings.catalogLoading
+      : status === 'error' && count === 0
+        ? strings.catalogLoadError
+        : strings.catalogReady(count.toLocaleString('fa-IR'));
+
+  useEffect(() => {
+    if (!homeFocused || count === 0) return;
+    let cancelled = false;
+    fetchFresh()
+      .then((rows) => {
+        if (!cancelled) setFresh(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setFresh([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [homeFocused, count]);
 
   useEffect(() => {
     if (!homeFocused) return;
@@ -93,7 +118,7 @@ export default function HomeScreen() {
     void markSupportReminderSeen();
   };
 
-  const openTitle = useCallback((item: IndexedCatalogItem) => {
+  const openTitle = useCallback((item: { imdbId: string }) => {
     router.push({
       pathname: '/title/[id]',
       params: { id: item.imdbId },
@@ -143,6 +168,16 @@ export default function HomeScreen() {
       const { item, entry } = row;
       const ratio = entry.duration > 0 ? entry.position / entry.duration : 0;
       const percent = Math.round(ratio * 100).toLocaleString('fa-IR');
+      const episodeLabel =
+        isSeriesItem(item) &&
+        entry.episodeIndex &&
+        entry.episodeCount &&
+        entry.episodeIndex <= entry.episodeCount
+          ? strings.continueEpisode(
+              entry.episodeIndex.toLocaleString('fa-IR'),
+              entry.episodeCount.toLocaleString('fa-IR'),
+            )
+          : null;
       return (
         <HomeTitleCard
           item={item}
@@ -151,9 +186,10 @@ export default function HomeScreen() {
           variant="watching"
           progress={ratio}
           subtitle={
-            entry.duration > 0
+            episodeLabel ??
+            (entry.duration > 0
               ? strings.continuePercent(percent)
-              : entry.sourceTitle
+              : entry.sourceTitle)
           }
           onRemoveWatching={() => dismissContinueWatching(item.imdbId)}
           onPress={() =>
@@ -184,18 +220,49 @@ export default function HomeScreen() {
           removeClippedSubviews={isTv}
           contentContainerStyle={[styles.content, { paddingBottom: tabBarPad }]}
         >
-          <View style={[styles.topBar, isTablet && styles.topBarWide, { paddingHorizontal: gutter }]}>
-            <View style={[styles.brand, isTablet && styles.brandWide]}>
-              <BrandLogo size="sm" />
-              <Text style={styles.headline}>{strings.homeHeadline}</Text>
+          <View style={fresh.length > 0 ? styles.hero : undefined}>
+            {fresh.length > 0 ? (
+              <FreshCarousel items={fresh} onOpen={openTitle} />
+            ) : null}
+            <View
+              style={[
+                styles.topBar,
+                isTablet && styles.topBarWide,
+                fresh.length > 0 && styles.topBarFloat,
+                { paddingHorizontal: gutter },
+              ]}
+            >
+              <View style={[styles.brand, isTablet && styles.brandWide]}>
+                <BrandLogo size="sm" />
+                <Text style={styles.headline}>{strings.homeHeadline}</Text>
+              </View>
+              <Glass style={styles.statusPill}>
+                <Ionicons name="sparkles" size={14} color={colors.gold} />
+                <Text style={styles.tagline}>{tagline}</Text>
+              </Glass>
             </View>
-            <Glass style={styles.statusPill}>
-              <Ionicons name="sparkles" size={14} color={colors.gold} />
-              <Text style={styles.tagline}>{tagline}</Text>
-            </Glass>
           </View>
 
-          {favoriteCards.length > 0 ? (
+          {count === 0 && status === 'loading' ? (
+            <View style={styles.catalogNotice}>
+              <ActivityIndicator color={colors.accent} />
+              <Text style={styles.catalogNoticeText}>{strings.catalogLoading}</Text>
+            </View>
+          ) : null}
+          {count === 0 && status === 'error' ? (
+            <View style={styles.catalogNotice}>
+              <Text style={styles.catalogNoticeText}>{strings.catalogLoadError}</Text>
+              <Pressable
+                onPress={() => refresh()}
+                accessibilityRole="button"
+                accessibilityLabel={strings.catalogRetry}
+              >
+                <Text style={styles.catalogRetry}>{strings.catalogRetry}</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {count > 0 && favoriteCards.length > 0 ? (
             <HomeCarousel
               title={strings.favoritesTitle}
               icon="heart"
@@ -231,25 +298,29 @@ export default function HomeScreen() {
             />
           ) : null}
 
-          <HomeCarousel
-            title={strings.topMoviesSection}
-            icon="star"
-            iconColor={colors.gold}
-            data={topMovies}
-            keyExtractor={catalogKey}
-            renderItem={renderCatalogCard}
-            itemWidth={posterWidth}
-          />
+          {count > 0 ? (
+            <>
+              <HomeCarousel
+                title={strings.topMoviesSection}
+                icon="star"
+                iconColor={colors.gold}
+                data={topMovies}
+                keyExtractor={catalogKey}
+                renderItem={renderCatalogCard}
+                itemWidth={posterWidth}
+              />
 
-          <HomeCarousel
-            title={strings.topSeriesSection}
-            icon="trophy"
-            iconColor={colors.gold}
-            data={topSeries}
-            keyExtractor={catalogKey}
-            renderItem={renderCatalogCard}
-            itemWidth={posterWidth}
-          />
+              <HomeCarousel
+                title={strings.topSeriesSection}
+                icon="trophy"
+                iconColor={colors.gold}
+                data={topSeries}
+                keyExtractor={catalogKey}
+                renderItem={renderCatalogCard}
+                itemWidth={posterWidth}
+              />
+            </>
+          ) : null}
         </ScrollView>
       </SafeAreaView>
       <SupportReminderModal visible={supportOpen} onDismiss={dismissSupport} />
@@ -264,10 +335,20 @@ const styles = StyleSheet.create({
   content: {
     gap: spacing.xl,
   },
+  hero: {
+    position: 'relative',
+  },
   topBar: {
     paddingTop: spacing.sm,
     alignItems: 'center',
     gap: spacing.sm,
+  },
+  topBarFloat: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 2,
   },
   topBarWide: {
     flexDirection: 'row',
@@ -302,5 +383,22 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     textAlign: 'center',
     fontFamily: fonts.regular,
+  },
+  catalogNotice: {
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.xl,
+  },
+  catalogNoticeText: {
+    color: colors.textMuted,
+    fontSize: 15,
+    fontFamily: fonts.regular,
+    textAlign: 'center',
+  },
+  catalogRetry: {
+    color: colors.accent,
+    fontSize: 15,
+    fontFamily: fonts.medium,
   },
 });

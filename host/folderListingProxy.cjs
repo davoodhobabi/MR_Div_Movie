@@ -5,10 +5,17 @@
  */
 const http = require('http');
 const { handlePosterImage } = require('./imdbPoster.cjs');
+const { handleTmdbImage } = require('./tmdbImage.cjs');
+const { handleProfileImage } = require('./profileImage.cjs');
 const { handleMediaStream } = require('./mediaStream.cjs');
 const { handleMediaHls } = require('./mediaHls.cjs');
+const { handleMediaCredits } = require(
+  require('fs').existsSync(require('path').join(__dirname, 'mediaCredits.cjs'))
+    ? './mediaCredits.cjs'
+    : '../../host/mediaCredits.cjs',
+);
 
-const ALLOWED_HOST = /^dls\d*\.aparatchi-dlcenter\.top$/i;
+const ALLOWED_HOST = /^dls\d*\.(?:aparatchi-dlcenter|irankala-dlhost-th)\.top$/i;
 const STORAGE_HOST = /\.hashuresport\.com$/i;
 const FETCH_TIMEOUT_MS = 120_000;
 const PATH = '/api/episodes';
@@ -279,9 +286,12 @@ function startLocalFolderProxy(port = DEV_PROXY_PORT) {
   const server = http.createServer((req, res) => {
     applyCors(res);
     void handlePosterImage(req, res)
+      .then((handled) => (handled ? true : handleTmdbImage(req, res)))
+      .then((handled) => (handled ? true : handleProfileImage(req, res)))
       .then((handled) => (handled ? true : handleFolderListing(req, res)))
       .then((handled) => (handled ? true : handleMediaResolve(req, res)))
       .then((handled) => (handled ? true : handleMediaRange(req, res)))
+      .then((handled) => (handled ? true : handleMediaCredits(req, res)))
       .then((handled) => (handled ? true : handleMediaStream(req, res)))
       .then((handled) => (handled ? true : handleMediaHls(req, res)))
       .then((handled) => {

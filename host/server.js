@@ -13,13 +13,17 @@ const {
   handleMediaRange,
 } = require('./folderListingProxy.cjs');
 const { handleMediaStream, ffmpegAvailable, getFfmpegPath } = require('./mediaStream.cjs');
+const { handleMediaCredits } = require('./mediaCredits.cjs');
 const { handleMediaHls } = require('./mediaHls.cjs');
 const { handlePosterImage } = require('./imdbPoster.cjs');
+const { handleTmdbImage } = require('./tmdbImage.cjs');
+const { handleProfileImage } = require('./profileImage.cjs');
+const { handleCatalog } = require('./catalogApi.cjs');
 
 const PORT = Number(process.env.PORT || 3000);
 const DIST = path.join(__dirname, 'dist');
 const ALLOWED =
-  /^https:\/\/(dls\d*\.aparatchi-dlcenter\.top|\S+\.hashuresport\.com)\//i;
+  /^https:\/\/(dls\d*\.(?:aparatchi-dlcenter|irankala-dlhost-th)\.top|\S+\.hashuresport\.com)\//i;
 
 /** Served from dist/downloads after the web export (public/downloads). */
 const DOWNLOAD_FILES = {
@@ -54,7 +58,8 @@ function log(...args) {
 function applyCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Accept, Content-Type, Range');
+  res.setHeader('Access-Control-Allow-Headers', 'Accept, Content-Type, Range, If-None-Match');
+  res.setHeader('Access-Control-Expose-Headers', 'ETag');
 }
 
 function sendJson(res, status, body) {
@@ -196,11 +201,15 @@ const server = http.createServer((req, res) => {
   }
 
   void handleHealth(req, res, parsed)
+    .then((handled) => (handled ? true : handleCatalog(req, res, parsed)))
     .then((handled) => (handled ? true : handleSubtitles(req, res, parsed)))
     .then((handled) => (handled ? true : handlePosterImage(req, res)))
+    .then((handled) => (handled ? true : handleTmdbImage(req, res)))
+    .then((handled) => (handled ? true : handleProfileImage(req, res)))
     .then((handled) => (handled ? true : handleFolderListing(req, res)))
     .then((handled) => (handled ? true : handleMediaResolve(req, res)))
     .then((handled) => (handled ? true : handleMediaRange(req, res)))
+    .then((handled) => (handled ? true : handleMediaCredits(req, res)))
     .then((handled) => (handled ? true : handleMediaStream(req, res)))
     .then((handled) => (handled ? true : handleMediaHls(req, res)))
     .then((handled) => {

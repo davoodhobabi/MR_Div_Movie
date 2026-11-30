@@ -15,6 +15,7 @@ function syncHostSources() {
     ['lib/catalog/mediaHls.cjs', 'host/mediaHls.cjs'],
     ['lib/catalog/folderListingProxy.cjs', 'host/folderListingProxy.cjs'],
     ['lib/catalog/imdbPoster.cjs', 'host/imdbPoster.cjs'],
+    ['lib/catalog/tmdbImage.cjs', 'host/tmdbImage.cjs'],
   ];
   for (const [from, to] of pairs) {
     const src = path.join(ROOT, from);
@@ -80,12 +81,21 @@ failed = []
 for dirpath, dirnames, filenames in os.walk(local):
     rel = os.path.relpath(dirpath, local)
     parts = [] if rel == "." else rel.split(os.sep)
-    if "vendor" in parts:
+    if "vendor" in parts or "private" in parts:
         continue
     remote = remote_root if rel == "." else f"{remote_root.rstrip('/')}/{rel.replace(os.sep, '/')}"
     ensure_dir(remote)
     for name in filenames:
         if name == ".DS_Store":
+            continue
+        if name.endswith((
+            ".sqlite",
+            ".sqlite-wal",
+            ".sqlite-shm",
+            ".sqlite-journal",
+            ".db",
+        )) or name.endswith(".sqlite.lock"):
+            print("skip-db", label)
             continue
         local_file = Path(dirpath) / name
         label = f"{rel}/{name}" if rel != "." else name

@@ -65,6 +65,10 @@ type Props = {
   onSeekBy?: (deltaSeconds: number) => void;
   /** Android TV: pixels to keep clear under the picture while the bar is visible. */
   onSubtitleInset?: (px: number) => void;
+  onNextEpisode?: () => void;
+  nextEpisodeEnabled?: boolean;
+  nextEpisodeLabel?: string;
+  creditsAt?: number | null;
 };
 
 const SPEEDS = [1, 2, 4] as const;
@@ -106,6 +110,10 @@ export function WebPlayerControls({
   onSeek,
   onSeekBy,
   onSubtitleInset,
+  onNextEpisode,
+  nextEpisodeEnabled = false,
+  nextEpisodeLabel = strings.nextEpisode,
+  creditsAt = null,
 }: Props) {
   const rootRef = useRef<View>(null);
   const dockRef = useRef<View>(null);
@@ -116,6 +124,10 @@ export function WebPlayerControls({
   const seekingRef = useRef(false);
   const playingRef = useRef(playing);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const nextBtnRef = useRef<View>(null);
+  const creditsHold = useRef(false);
+  const creditsDismissed = useRef(false);
+  const [creditsHot, setCreditsHot] = useState(false);
   const opacity = useRef(new Animated.Value(1)).current;
   const shift = useRef(new Animated.Value(0)).current;
 
@@ -143,7 +155,7 @@ export function WebPlayerControls({
 
   const armHide = () => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
-    if (menuRef.current || seekingRef.current) return;
+    if (creditsHold.current || menuRef.current || seekingRef.current) return;
     // A focused TV button is not activity. Hide after the remote stays idle.
     const delay = isAndroidTv() ? 3000 : 1000;
     hideTimer.current = setTimeout(() => {
@@ -172,6 +184,13 @@ export function WebPlayerControls({
 
   const revealRef = useRef(reveal);
   revealRef.current = reveal;
+  const releaseCreditsRef = useRef(() => {});
+  releaseCreditsRef.current = () => {
+    if (!creditsHold.current) return;
+    creditsHold.current = false;
+    creditsDismissed.current = true;
+    setCreditsHot(false);
+  };
 
   const onControlFocus = () => {
     tvFocused.current += 1;
@@ -207,7 +226,10 @@ export function WebPlayerControls({
     }
     const node = rootRef.current as unknown as HTMLElement | null;
     if (!node?.addEventListener) return;
-    const onActivity = () => revealRef.current();
+    const onActivity = () => {
+      releaseCreditsRef.current();
+      revealRef.current();
+    };
     node.addEventListener('pointermove', onActivity);
     node.addEventListener('pointerdown', onActivity);
     return () => {
@@ -216,6 +238,37 @@ export function WebPlayerControls({
       if (hideTimer.current) clearTimeout(hideTimer.current);
     };
   }, []);
+
+  useEffect(() => {
+    creditsHold.current = false;
+    creditsDismissed.current = false;
+    setCreditsHot(false);
+  }, [creditsAt]);
+
+  useEffect(() => {
+    if (creditsAt == null || !onNextEpisode || !nextEpisodeEnabled) return;
+    if (currentTime + 0.35 < creditsAt) {
+      if (creditsHold.current || creditsDismissed.current) {
+        creditsHold.current = false;
+        creditsDismissed.current = false;
+        setCreditsHot(false);
+      }
+      return;
+    }
+    if (creditsHold.current || creditsDismissed.current) return;
+    creditsHold.current = true;
+    setCreditsHot(true);
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    if (!shownRef.current) {
+      shownRef.current = true;
+      setShown(true);
+      animateTo(true);
+    }
+    requestAnimationFrame(() => {
+      const node = nextBtnRef.current as unknown as { focus?: () => void } | null;
+      node?.focus?.();
+    });
+  }, [currentTime, creditsAt, onNextEpisode, nextEpisodeEnabled]);
 
   useEffect(() => {
     if (menu) {
@@ -661,24 +714,18 @@ export function WebPlayerControls({
         />
       ) : null}
       {nudge ? (
+        <View pointerEvents="none" {...ltrProps} style={[styles.nudgeLayer, ltrStyle]}>
         <View
           pointerEvents="none"
           style={[
             styles.nudge,
-            // RTL maps `left` onto the physical right. On TV the timeline is left-to-right,
-            // so the back cue sits on the physical left and forward on the physical right.
-            nudge === 'back'
-              ? tvMode
-                ? styles.nudgeRight
-                : styles.nudgeLeft
-              : tvMode
-                ? styles.nudgeLeft
-                : styles.nudgeRight,
+            nudge === 'back' ? styles.nudgeLeft : styles.nudgeRight,
           ]}
         >
           <Text style={styles.nudgeText}>
             {nudge === 'back' ? `−${faNum(nudgeStep)}` : `+${faNum(nudgeStep)}`}
           </Text>
+        </View>
         </View>
       ) : null}
       {scrubHud ? (
@@ -857,10 +904,37 @@ export function WebPlayerControls({
               label={playing ? strings.playerPauseLabel : strings.playerPlayLabel}
               large
               compact={compact}
-              preferFocus={barPreferred && !sheetMenu}
+              preferFocus={barPreferred && !sheetMenu && !creditsHot}
               onPress={onTogglePlay}
               onLayout={tvMode ? syncSeekTags : undefined}
             />
+            {onNextEpisode ? (
+              <ControlPressable
+                hostRef={nextBtnRef}
+                onPress={nextEpisodeEnabled ? onNextEpisode : undefined}
+                disabled={!nextEpisodeEnabled}
+                hasTVPreferredFocus={creditsHot}
+                accessibilityRole="button"
+                accessibilityLabel={nextEpisodeLabel}
+                accessibilityState={{ disabled: !nextEpisodeEnabled, selected: creditsHot }}
+                style={({ pressed }) => [
+                  styles.nextBtn,
+                  compact && styles.nextBtnCompact,
+                  creditsHot && nextEpisodeEnabled && styles.nextBtnHot,
+                  !nextEpisodeEnabled && styles.nextBtnOff,
+                  pressed && nextEpisodeEnabled && styles.pressed,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.nextBtnText,
+                    compact && styles.nextBtnTextCompact,
+                  ]}
+                >
+                  {nextEpisodeLabel}
+                </Text>
+              </ControlPressable>
+            ) : null}
             <Text style={[styles.time, compact && styles.timeCompact, tvMode && ltrStyle]}>
               {formatClock(currentTime)}
               <Text style={styles.timeDim}> / {formatClock(duration)}</Text>
@@ -1058,7 +1132,7 @@ function SeekBar({
   return (
     <View
       {...ltrProps}
-      style={[styles.seek, compact && styles.seekCompact, isAndroidTv() && ltrStyle]}
+      style={[styles.seek, compact && styles.seekCompact, ltrStyle]}
       onLayout={(event) => {
         widthRef.current = Math.max(1, event.nativeEvent.layout.width);
       }}
@@ -1165,6 +1239,9 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontFamily: fonts.medium,
     fontSize: 12,
+  },
+  nudgeLayer: {
+    ...StyleSheet.absoluteFill,
   },
   nudge: {
     position: 'absolute',
@@ -1378,6 +1455,36 @@ const styles = StyleSheet.create({
   timeDim: {
     color: 'rgba(255,255,255,0.62)',
     fontFamily: fonts.regular,
+  },
+  nextBtn: {
+    marginHorizontal: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.34)',
+  },
+  nextBtnCompact: {
+    marginHorizontal: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  nextBtnHot: {
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
+  },
+  nextBtnOff: {
+    opacity: 0.38,
+  },
+  nextBtnText: {
+    color: '#fff',
+    fontFamily: fonts.bold,
+    fontSize: 14,
+  },
+  nextBtnTextCompact: {
+    fontSize: 11,
   },
   iconBtn: {
     width: 36,

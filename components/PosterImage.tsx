@@ -10,6 +10,7 @@ type PosterImageProps = {
   recyclingKey?: string;
   /** Low for grids/shelves; high for title hero. */
   priority?: 'low' | 'normal' | 'high';
+  blurRadius?: number;
 };
 
 /** Cached poster decode — only mounts for cells the list keeps alive. */
@@ -20,6 +21,7 @@ export function PosterImage({
   onError,
   recyclingKey,
   priority = 'low',
+  blurRadius,
 }: PosterImageProps) {
   return (
     <Image
@@ -30,6 +32,7 @@ export function PosterImage({
       recyclingKey={recyclingKey}
       priority={priority}
       transition={0}
+      blurRadius={blurRadius}
       onError={onError}
     />
   );

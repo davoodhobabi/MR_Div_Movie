@@ -13,12 +13,15 @@ import { EditionDivider } from '../../components/EditionDivider';
 import { Glass } from '../../components/Glass';
 import { PosterImage } from '../../components/PosterImage';
 import { SeriesPicker } from '../../components/SeriesPicker';
+import { nextSeasonQuality } from '../../components/SeriesPicker.logical';
 import { SourceButton } from '../../components/SourceButton';
+import { TitleCast, TitleCredits } from '../../components/TitleCredits';
 import { TvPressable } from '../../components/TvPressable';
 import { strings } from '../../constants/strings';
 import { colors, fonts, radii, spacing } from '../../constants/theme';
 import { useCatalog } from '../../context/CatalogContext';
 import { GlassScreen } from '../../context/GlassContext';
+import { fetchFolderListing } from '../../lib/catalog/fetchFolderListing';
 import { usePosterUrl } from '../../lib/catalog/poster';
 import { useLayout } from '../../lib/layout';
 import { ltrProps, ltrStyle } from '../../lib/rtl';
@@ -29,11 +32,12 @@ import {
   type CatalogEdition,
   type CatalogSource,
   type FolderEpisode,
+  type IndexedCatalogItem,
   type SeriesQualityOption,
 } from '../../lib/catalog/types';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import VideoPlayer from '../../components/VideoPlayer';
 
 // Keep player behind Suspense for loading fallback; static import avoids Metro HMR
@@ -81,6 +85,8 @@ type ActivePlayback = {
   edition: CatalogEdition;
   key: string;
   resumeAt?: number;
+  episodeIndex?: number;
+  episodeCount?: number;
 };
 
 export default function TitleScreen() {
@@ -94,14 +100,40 @@ export default function TitleScreen() {
     resumeReferer?: string;
   }>();
   const id = paramString(params.id);
-  const { findById, isFavorite, toggleFavorite, recordProgress } = useCatalog();
-  const item = id ? findById(id) : undefined;
+  const { findById, isFavorite, toggleFavorite, recordProgress, loadTitle, status } =
+    useCatalog();
+  const indexItem = id ? findById(id) : undefined;
+  const [detail, setDetail] = useState<IndexedCatalogItem | null>(null);
+  const [detailState, setDetailState] = useState<'loading' | 'ready' | 'error'>(
+    'loading',
+  );
+  const [detailAttempt, setDetailAttempt] = useState(0);
+  const item = detail ?? indexItem;
   const favorited = item ? isFavorite(item.imdbId) : false;
   const [playback, setPlayback] = useState<ActivePlayback | null>(null);
   const [playerFullscreen, setPlayerFullscreen] = useState(false);
   const [posterFailed, setPosterFailed] = useState(false);
   const resumeStarted = useRef(false);
   const scrollRef = useRef<ScrollView>(null);
+  const episodeQueue = useRef<{
+    episodes: FolderEpisode[];
+    index: number;
+    option: SeriesQualityOption;
+  } | null>(null);
+  const seasons = item?.seasons ?? [];
+  const [nextKind, setNextKind] = useState<'episode' | 'season' | 'none'>('none');
+  const nextJump = useRef(false);
+  const rememberQueue = useCallback(
+    (episodes: FolderEpisode[], index: number, option: SeriesQualityOption) => {
+      episodeQueue.current = { episodes, index, option };
+      if (index < episodes.length) {
+        setNextKind('episode');
+        return;
+      }
+      setNextKind(nextSeasonQuality(seasons, option) ? 'season' : 'none');
+    },
+    [seasons],
+  );
   const { width: windowWidth, height: windowHeight, isTablet, isDesktop, isTv, gutter } =
     useLayout();
   // Leave room for the back button without crushing the two-line title.
@@ -119,6 +151,10 @@ export default function TitleScreen() {
   );
   const showPoster = Boolean(posterUrl) && !posterFailed;
   const idle = !playback;
+
+  useEffect(() => {
+    setPosterFailed(false);
+  }, [posterUrl]);
   const wide = isTablet || isDesktop || isTv;
   const wideIdle = idle && wide;
   const playingWide = wide && !idle && !playerFullscreen;
@@ -127,19 +163,14 @@ export default function TitleScreen() {
   const POSTER_W_OVER_H = 2 / 3;
   // Full 2:3 poster size; sticky box clips whatever hangs below.
   const stickyPosterImageHeight = Math.round(windowWidth / POSTER_W_OVER_H);
-  const desktopMaxWidth = Math.round(windowWidth * 0.5);
-  const desktopMaxHeight = Math.round(
-    windowHeight - (Platform.OS === 'web' ? 72 : 56) - spacing.lg * 2,
+  const desktopPosterWidth = Math.min(
+    320,
+    Math.max(220, Math.round(windowWidth * 0.26)),
   );
-  let desktopPosterHeight = desktopMaxHeight;
-  let desktopPosterWidth = Math.round(desktopPosterHeight * POSTER_W_OVER_H);
-  if (desktopPosterWidth > desktopMaxWidth) {
-    desktopPosterWidth = desktopMaxWidth;
-    desktopPosterHeight = Math.round(desktopPosterWidth / POSTER_W_OVER_H);
-  }
+  const desktopPosterHeight = Math.round(desktopPosterWidth / POSTER_W_OVER_H);
 
-  const seasons = item?.seasons ?? [];
-  const isSeries = item?.type === 'series' && seasons.length > 0;
+  const sourcesReady = item?.sourcesLoaded === true;
+  const isSeries = item?.type === 'series' && sourcesReady && seasons.length > 0;
   const groups = useMemo(
     () => (item && !isSeries ? groupSources(item.urls) : []),
     [item, isSeries],
@@ -150,7 +181,30 @@ export default function TitleScreen() {
     setPlayerFullscreen(false);
     setPosterFailed(false);
     resumeStarted.current = false;
+    episodeQueue.current = null;
+    nextJump.current = false;
+    setNextKind('none');
   }, [id]);
+
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    setDetail(null);
+    setDetailState('loading');
+    loadTitle(id).then(
+      (next) => {
+        if (cancelled) return;
+        setDetail(next);
+        setDetailState('ready');
+      },
+      () => {
+        if (!cancelled) setDetailState('error');
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [id, detailAttempt, loadTitle]);
 
   const startPlayback = (next: ActivePlayback) => {
     setPlayerFullscreen(false);
@@ -186,10 +240,14 @@ export default function TitleScreen() {
   ]);
 
   if (!item) {
+    const waiting = status === 'loading' || detailState === 'loading';
     return (
       <View style={styles.container}>
         <Stack.Screen options={{ title: strings.titleFallback }} />
-        <Text style={styles.muted}>{strings.titleNotFound}</Text>
+        {waiting ? <ActivityIndicator color={colors.accent} /> : null}
+        <Text style={styles.muted}>
+          {waiting ? strings.catalogLoading : strings.titleNotFound}
+        </Text>
       </View>
     );
   }
@@ -233,14 +291,64 @@ export default function TitleScreen() {
   const onPlayEpisode = (
     episode: FolderEpisode,
     option: SeriesQualityOption,
+    place: { index: number; count: number; episodes: FolderEpisode[] },
   ) => {
+    rememberQueue(place.episodes, place.index, option);
     startPlayback({
       uri: episode.url,
       referer: option.folderUrl,
       title: episode.name,
       edition: option.edition,
       key: episode.url,
+      episodeIndex: place.index,
+      episodeCount: place.count,
     });
+  };
+
+  const playNextEpisode = () => {
+    const queue = episodeQueue.current;
+    if (!queue || nextJump.current) return;
+    const next = queue.episodes[queue.index];
+    if (next) {
+      const nextIndex = queue.index + 1;
+      rememberQueue(queue.episodes, nextIndex, queue.option);
+      startPlayback({
+        uri: next.url,
+        referer: queue.option.folderUrl,
+        title: next.name,
+        edition: queue.option.edition,
+        key: next.url,
+        episodeIndex: nextIndex,
+        episodeCount: queue.episodes.length,
+      });
+      return;
+    }
+    const option = nextSeasonQuality(seasons, queue.option);
+    if (!option) return;
+    nextJump.current = true;
+    const stored = option.episodes;
+    const ready =
+      stored && stored.length > 0
+        ? Promise.resolve(stored)
+        : fetchFolderListing(option.folderUrl);
+    void ready
+      .then((list) => {
+        const first = list[0];
+        if (!first) return;
+        rememberQueue(list, 1, option);
+        startPlayback({
+          uri: first.url,
+          referer: option.folderUrl,
+          title: first.name,
+          edition: option.edition,
+          key: first.url,
+          episodeIndex: 1,
+          episodeCount: list.length,
+        });
+      })
+      .finally(() => {
+        nextJump.current = false;
+      });
   };
 
   const onDownloadEpisode = (episode: FolderEpisode) => {
@@ -333,6 +441,11 @@ export default function TitleScreen() {
                 uri={playback.uri}
                 initialTime={playback.resumeAt ?? 0}
                 onFullscreenChange={setPlayerFullscreen}
+                onNextEpisode={isSeries && nextKind !== 'none' ? playNextEpisode : undefined}
+                nextEpisodeEnabled={nextKind !== 'none'}
+                nextEpisodeLabel={
+                  nextKind === 'season' ? strings.nextSeason : strings.nextEpisode
+                }
                 onProgress={({ currentTime, duration }) => {
                   recordProgress({
                     imdbId: item.imdbId,
@@ -343,6 +456,8 @@ export default function TitleScreen() {
                     referer: playback.referer,
                     position: currentTime,
                     duration,
+                    episodeIndex: playback.episodeIndex,
+                    episodeCount: playback.episodeCount,
                   });
                 }}
               />
@@ -462,6 +577,25 @@ export default function TitleScreen() {
           >
             <View style={styles.hero}>
               <View {...ltrProps} style={[styles.chips, ltrStyle]}>
+                <Glass style={[styles.chip, styles.ratingChip]}>
+                  <Ionicons name="star" size={14} color={colors.gold} />
+                  <Text style={styles.ratingChipText}>{rating}</Text>
+                </Glass>
+                {item.imdbVotes != null ? (
+                  <Glass style={styles.chip}>
+                    <Text style={styles.chipText}>
+                      {votes} {strings.votes}
+                    </Text>
+                  </Glass>
+                ) : null}
+                {yearLabel ? (
+                  <Glass style={styles.chip}>
+                    <Text style={styles.chipText}>{yearLabel}</Text>
+                  </Glass>
+                ) : null}
+                <Glass style={styles.chip}>
+                  <Text style={styles.chipText}>{kind}</Text>
+                </Glass>
                 <TvPressable
                   onPress={() => toggleFavorite(item.imdbId)}
                   style={({ pressed }) => [pressed && styles.linkPressed]}
@@ -479,63 +613,51 @@ export default function TitleScreen() {
                   >
                     <Ionicons
                       name={favorited ? 'heart' : 'heart-outline'}
-                      size={13}
+                      size={16}
                       color={favorited ? colors.accent : colors.textMuted}
                     />
-                    <Text
-                      style={[
-                        styles.favoriteChipText,
-                        favorited && styles.favoriteChipTextOn,
-                      ]}
-                    >
-                      {strings.favorited}
-                    </Text>
-                  </Glass>
-                </TvPressable>
-                <Glass style={styles.chip}>
-                  <Text style={styles.chipText}>{kind}</Text>
-                </Glass>
-                {item.year != null ? (
-                  <Glass style={styles.chip}>
-                    <Text style={styles.chipText}>{yearLabel}</Text>
-                  </Glass>
-                ) : null}
-                <Glass style={[styles.chip, styles.ratingChip]}>
-                  <Ionicons name="star" size={13} color={colors.gold} />
-                  <Text style={styles.ratingChipText}>{rating}</Text>
-                </Glass>
-                <TvPressable
-                  onPress={() => Linking.openURL(imdbUrl)}
-                  style={({ pressed }) => [pressed && styles.linkPressed]}
-                  accessibilityRole="link"
-                  accessibilityLabel={strings.openImdb}
-                >
-                  <Glass style={[styles.chip, styles.imdbChip]}>
-                    <Ionicons name="open-outline" size={13} color={colors.accent} />
-                    <Text style={styles.imdbChipText}>{strings.openImdb}</Text>
                   </Glass>
                 </TvPressable>
               </View>
+              <TvPressable
+                onPress={() => Linking.openURL(imdbUrl)}
+                style={({ pressed }) => [
+                  styles.imdbLink,
+                  pressed && styles.linkPressed,
+                ]}
+                accessibilityRole="link"
+                accessibilityLabel={strings.openImdb}
+              >
+                <Ionicons name="open-outline" size={14} color={colors.accent} />
+                <Text style={styles.imdbLinkText}>{strings.openImdb}</Text>
+              </TvPressable>
             </View>
 
-            <Glass {...ltrProps} style={[styles.stats, ltrStyle]}>
-              <View style={styles.stat}>
-                <Text style={styles.statLabel}>{strings.imdb}</Text>
-                <Text style={styles.statValue}>{item.imdbId}</Text>
-              </View>
-              <View style={styles.statDivider} />
-              <View style={styles.stat}>
-                <Text style={styles.statLabel}>{strings.rating}</Text>
-                <Text style={styles.statValue}>{rating}</Text>
-              </View>
-              <View style={styles.statDivider} />
-              <View style={styles.stat}>
-                <Text style={styles.statLabel}>{strings.votes}</Text>
-                <Text style={styles.statValue}>{votes}</Text>
-              </View>
-            </Glass>
+            {item.details ? (
+              <TitleCredits
+                details={item.details}
+                isSeries={item.type === 'series'}
+              />
+            ) : null}
 
-            {isSeries ? (
+            {!sourcesReady ? (
+              <Glass style={styles.emptySources}>
+                <Text style={styles.muted}>
+                  {detailState === 'error'
+                    ? strings.titleDetailError
+                    : strings.titleDetailLoading}
+                </Text>
+                {detailState === 'error' ? (
+                  <TvPressable
+                    onPress={() => setDetailAttempt((attempt) => attempt + 1)}
+                    accessibilityRole="button"
+                    accessibilityLabel={strings.catalogRetry}
+                  >
+                    <Text style={styles.retryText}>{strings.catalogRetry}</Text>
+                  </TvPressable>
+                ) : null}
+              </Glass>
+            ) : isSeries ? (
               seasons.length === 0 ? (
                 <Glass style={styles.emptySources}>
                   <Text style={styles.muted}>{strings.noSources}</Text>
@@ -543,9 +665,13 @@ export default function TitleScreen() {
               ) : (
                 <SeriesPicker
                   seasons={seasons}
-                  activeEpisodeUrl={playback?.uri ?? null}
+                  activeEpisodeUrl={playback?.uri ?? paramString(params.resumeUri) ?? null}
+                  preferredFolderUrl={
+                    playback?.referer ?? paramString(params.resumeReferer) ?? null
+                  }
                   onPlayEpisode={onPlayEpisode}
                   onDownloadEpisode={onDownloadEpisode}
+                  onQueue={rememberQueue}
                 />
               )
             ) : groups.length === 0 ? (
@@ -571,6 +697,8 @@ export default function TitleScreen() {
                 </View>
               ))
             )}
+
+            {item.details ? <TitleCast details={item.details} /> : null}
           </View>
           )}
         </ScrollView>
@@ -685,7 +813,7 @@ const styles = StyleSheet.create({
   desktopPosterWrap: {
     flexShrink: 0,
     alignSelf: 'stretch',
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
   },
   desktopPosterPane: {
     alignSelf: 'center',
@@ -844,53 +972,20 @@ const styles = StyleSheet.create({
   favoriteChipOn: {
     borderColor: `${colors.accent}88`,
   },
-  favoriteChipText: {
-    color: colors.textMuted,
-    fontSize: 12,
-    fontFamily: fonts.medium,
-  },
-  favoriteChipTextOn: {
-    color: colors.accent,
-  },
-  imdbChip: {
-    flexDirection: 'row-reverse',
+  imdbLink: {
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    alignSelf: 'flex-start',
+    gap: 6,
+    paddingVertical: 2,
   },
-  imdbChipText: {
+  imdbLinkText: {
     color: colors.accent,
-    fontSize: 12,
+    fontSize: 13,
     fontFamily: fonts.medium,
   },
   linkPressed: {
     opacity: 0.85,
-  },
-  stats: {
-    flexDirection: 'row-reverse',
-    borderRadius: radii.card,
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.sm,
-  },
-  stat: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 6,
-  },
-  statLabel: {
-    color: colors.textDim,
-    fontSize: 12,
-    fontFamily: fonts.regular,
-  },
-  statValue: {
-    color: colors.text,
-    fontSize: 14,
-    fontFamily: fonts.medium,
-    writingDirection: 'ltr',
-  },
-  statDivider: {
-    width: 1,
-    backgroundColor: colors.borderSoft,
-    marginVertical: 4,
   },
   group: {
     gap: spacing.sm,
@@ -898,11 +993,18 @@ const styles = StyleSheet.create({
   emptySources: {
     borderRadius: radii.card,
     padding: spacing.lg,
+    gap: spacing.sm,
   },
   muted: {
     color: colors.textMuted,
     fontSize: 15,
     fontFamily: fonts.regular,
     textAlign: 'right',
+  },
+  retryText: {
+    color: colors.accent,
+    fontSize: 14,
+    fontFamily: fonts.medium,
+    textAlign: 'center',
   },
 });

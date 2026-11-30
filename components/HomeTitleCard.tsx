@@ -356,7 +356,7 @@ const styles = StyleSheet.create({
   markFloat: {
     position: 'absolute',
     top: 8,
-    left: 8,
+    right: 8,
     zIndex: 2,
   },
   markSpacer: {

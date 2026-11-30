@@ -3,6 +3,7 @@ import type {
   CatalogEdition,
   CatalogItem,
   CatalogSource,
+  FolderEpisode,
   IndexedCatalogItem,
   SeriesQualityOption,
   SeriesSeason,
@@ -36,6 +37,25 @@ function normalizeSource(value: unknown): CatalogSource | null {
   };
 }
 
+function normalizeEpisodes(value: unknown): FolderEpisode[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const episodes: FolderEpisode[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') continue;
+    const episode = entry as Partial<FolderEpisode>;
+    if (typeof episode.name !== 'string' || typeof episode.url !== 'string') continue;
+    const name = episode.name.trim();
+    const url = episode.url.trim();
+    if (!name || !url) continue;
+    episodes.push({
+      name,
+      url,
+      size: typeof episode.size === 'string' && episode.size.trim() ? episode.size.trim() : undefined,
+    });
+  }
+  return episodes.length > 0 ? episodes : undefined;
+}
+
 function normalizeQualityOption(value: unknown): SeriesQualityOption | null {
   if (!value || typeof value !== 'object') return null;
   const option = value as Partial<SeriesQualityOption>;
@@ -56,6 +76,7 @@ function normalizeQualityOption(value: unknown): SeriesQualityOption | null {
         : undefined,
     avgSizeLabel:
       typeof option.avgSizeLabel === 'string' ? option.avgSizeLabel.trim() : undefined,
+    episodes: normalizeEpisodes(option.episodes),
   };
 }
 

@@ -42,6 +42,7 @@ yarn-error.*
 # local env files
 .env*.local
 .deploy-ftp.json
+.deploy-ssh.json
 
 # typescript
 *.tsbuildinfo
@@ -56,3 +57,6 @@ lib/catalog/data/.enrich-wikidata.json
 
 # local release artifacts (android / tv / web builds)
 releases/
+
+# Catalog SQLite lives outside the host deploy folder.
+/private/

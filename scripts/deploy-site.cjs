@@ -39,8 +39,20 @@ const HOST_NODE_FILES = [
   'mkvSubtitles.js',
   'mediaStream.cjs',
   'mediaHls.cjs',
+  'mediaCredits.cjs',
   'folderListingProxy.cjs',
   'imdbPoster.cjs',
+  'tmdbImage.cjs',
+  'profileImage.cjs',
+  'catalogDb.cjs',
+  'catalogApi.cjs',
+  'personApi.cjs',
+  'parseArchive.cjs',
+  'update-catalog.cjs',
+  'crawlEpisodes.cjs',
+  'episodeListing.cjs',
+  'fill-fresh.cjs',
+  'persianEnrich.cjs',
 ];
 
 function die(message, code = 1) {
@@ -84,6 +96,7 @@ function syncHostSources() {
     ['lib/catalog/mediaHls.cjs', 'host/mediaHls.cjs'],
     ['lib/catalog/folderListingProxy.cjs', 'host/folderListingProxy.cjs'],
     ['lib/catalog/imdbPoster.cjs', 'host/imdbPoster.cjs'],
+    ['lib/catalog/tmdbImage.cjs', 'host/tmdbImage.cjs'],
   ];
   for (const [from, to] of pairs) {
     const src = path.join(ROOT, from);

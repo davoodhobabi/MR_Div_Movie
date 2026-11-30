@@ -1,4 +1,5 @@
 import { useEventListener } from 'expo';
+import * as ScreenOrientation from 'expo-screen-orientation';
 import {
   useVideoPlayer,
   VideoView,
@@ -29,7 +30,23 @@ import {
 } from '../lib/catalog/videoSource';
 import { webMediaHlsMetaUrl, webMediaHlsUrl } from '../lib/catalog/webProxy';
 import { isAndroidTv } from '../lib/tv';
+
+function lockForOrientation(
+  orientation: ScreenOrientation.Orientation,
+): ScreenOrientation.OrientationLock {
+  switch (orientation) {
+    case ScreenOrientation.Orientation.PORTRAIT_DOWN:
+      return ScreenOrientation.OrientationLock.PORTRAIT_DOWN;
+    case ScreenOrientation.Orientation.LANDSCAPE_LEFT:
+      return ScreenOrientation.OrientationLock.LANDSCAPE_LEFT;
+    case ScreenOrientation.Orientation.LANDSCAPE_RIGHT:
+      return ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT;
+    default:
+      return ScreenOrientation.OrientationLock.PORTRAIT_UP;
+  }
+}
 import { attachWebHls } from '../lib/player/attachWebHls';
+import { fetchCreditsAt } from '../lib/player/creditsCue';
 import {
   pickPreferredSubtitle,
   subtitleLabel,
@@ -62,6 +79,9 @@ type VideoPlayerProps = {
   initialTime?: number;
   onFullscreenChange?: (fullscreen: boolean) => void;
   onProgress?: (progress: { currentTime: number; duration: number }) => void;
+  onNextEpisode?: () => void;
+  nextEpisodeEnabled?: boolean;
+  nextEpisodeLabel?: string;
 };
 
 function webNeedsHls(uri: string) {
@@ -79,6 +99,9 @@ export function VideoPlayer({
   initialTime = 0,
   onFullscreenChange,
   onProgress,
+  onNextEpisode,
+  nextEpisodeEnabled = false,
+  nextEpisodeLabel,
 }: VideoPlayerProps) {
   const originalUrl = useMemo(() => encodeMediaUrl(uri), [uri]);
   const webHls = webNeedsHls(uri);
@@ -117,7 +140,24 @@ export function VideoPlayer({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
+  const orientationBeforeFullscreen = useRef<ScreenOrientation.OrientationLock | null>(
+    null,
+  );
   const [subtitleLift, setSubtitleLift] = useState(0);
+  const [creditsAt, setCreditsAt] = useState<number | null>(null);
+
+  const wantsCredits = Boolean(onNextEpisode);
+  useEffect(() => {
+    let cancelled = false;
+    setCreditsAt(null);
+    if (!wantsCredits) return;
+    void fetchCreditsAt(originalUrl).then((at) => {
+      if (!cancelled) setCreditsAt(at);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [originalUrl, wantsCredits]);
 
   const player = useVideoPlayer(sourceUrl, (instance) => {
     instance.loop = false;
@@ -568,6 +608,34 @@ export function VideoPlayer({
     }
   };
 
+  const rememberOrientation = async () => {
+    if (Platform.OS !== 'android' || isAndroidTv()) return;
+    try {
+      const current = await ScreenOrientation.getOrientationAsync();
+      orientationBeforeFullscreen.current = lockForOrientation(current);
+    } catch {
+      orientationBeforeFullscreen.current =
+        ScreenOrientation.OrientationLock.PORTRAIT_UP;
+    }
+  };
+
+  const restoreOrientation = () => {
+    if (Platform.OS !== 'android' || isAndroidTv()) return;
+    const lock =
+      orientationBeforeFullscreen.current ??
+      ScreenOrientation.OrientationLock.PORTRAIT_UP;
+    orientationBeforeFullscreen.current = null;
+    void ScreenOrientation.lockAsync(lock);
+  };
+
+  useEffect(() => {
+    return () => {
+      const lock = orientationBeforeFullscreen.current;
+      if (!lock || Platform.OS !== 'android' || isAndroidTv()) return;
+      void ScreenOrientation.lockAsync(lock);
+    };
+  }, []);
+
   const toggleFullscreen = () => {
     if (isAndroidTv()) {
       const next = !fullscreen;
@@ -576,8 +644,13 @@ export function VideoPlayer({
       return;
     }
     if (Platform.OS !== 'web') {
-      if (fullscreen) void viewRef.current?.exitFullscreen();
-      else void viewRef.current?.enterFullscreen();
+      if (fullscreen) {
+        void viewRef.current?.exitFullscreen();
+        return;
+      }
+      void rememberOrientation().finally(() => {
+        void viewRef.current?.enterFullscreen();
+      });
       return;
     }
     const mine = boxRef.current as unknown as HTMLElement & {
@@ -636,7 +709,15 @@ export function VideoPlayer({
       ref={boxRef}
       style={fullscreen ? styles.wrapperFullscreen : styles.wrapper}
     >
-      {fullscreen ? <StatusBar hidden /> : null}
+      {fullscreen ? (
+        <StatusBar
+          hidden
+          animated
+          translucent={Platform.OS === 'android'}
+          backgroundColor="#000000"
+          barStyle="light-content"
+        />
+      ) : null}
       <VideoView
         ref={viewRef}
         style={styles.video}
@@ -656,6 +737,7 @@ export function VideoPlayer({
         onFullscreenExit={() => {
           setFullscreen(false);
           onFullscreenChange?.(false);
+          restoreOrientation();
         }}
       />
       {loading && !error ? (
@@ -706,6 +788,10 @@ export function VideoPlayer({
               // Seek can fail before metadata arrives.
             }
           }}
+          onNextEpisode={onNextEpisode}
+          nextEpisodeEnabled={nextEpisodeEnabled}
+          nextEpisodeLabel={nextEpisodeLabel}
+          creditsAt={creditsAt}
           onSeekBy={(delta) => {
             try {
               player.seekBy(delta);

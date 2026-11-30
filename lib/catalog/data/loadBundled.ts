@@ -1,10 +1,9 @@
 import type { IndexedCatalogItem } from '../types';
-import bundled from './bundledCatalog.json';
 
 /**
- * Catalog baked in at build time (`npm run catalog:fetch`).
- * First launch must be instant — no network / SQLite required.
+ * The catalog is served by the Iran host (`/api/catalog`). Nothing is baked
+ * into the app bundle.
  */
-export const BUNDLED_CATALOG = bundled as IndexedCatalogItem[];
+export const BUNDLED_CATALOG: IndexedCatalogItem[] = [];
 
-export const BUNDLED_CATALOG_COUNT = BUNDLED_CATALOG.length;
+export const BUNDLED_CATALOG_COUNT = 0;

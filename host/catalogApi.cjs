@@ -1,0 +1,473 @@
+/**
+ * GET /api/catalog/version
+ * GET /api/catalog/index
+ * GET /api/catalog/title/:imdbId
+ * GET /api/catalog/person?name=
+ * GET /api/catalog/fresh
+ */
+
+const zlib = require('zlib');
+const {
+  backdropUrl,
+  getState,
+  openCatalogDb,
+  posterUrl,
+  profileUrl,
+} = require('./catalogDb.cjs');
+const { loadPerson } = require('./personApi.cjs');
+const { pickDisplayOverview } = require('./persianEnrich.cjs');
+
+const IMDB_RE = /^tt\d{5,}$/i;
+
+const GENRE_FA = {
+  Action: 'اکشن',
+  Adventure: 'ماجراجویی',
+  Animation: 'انیمیشن',
+  Comedy: 'کمدی',
+  Crime: 'جنایی',
+  Documentary: 'مستند',
+  Drama: 'درام',
+  Family: 'خانوادگی',
+  Fantasy: 'فانتزی',
+  History: 'تاریخی',
+  Horror: 'ترسناک',
+  Music: 'موسیقی',
+  Mystery: 'معمایی',
+  Romance: 'عاشقانه',
+  'Science Fiction': 'علمی‌تخیلی',
+  'TV Movie': 'تله‌فیلم',
+  Thriller: 'هیجان‌انگیز',
+  War: 'جنگی',
+  Western: 'وسترن',
+  'Action & Adventure': 'اکشن و ماجراجویی',
+  Kids: 'کودکان',
+  News: 'اخبار',
+  Reality: 'واقع‌نما',
+  'Sci-Fi & Fantasy': 'علمی‌تخیلی و فانتزی',
+  Soap: 'ملودرام',
+  Talk: 'گفتگو',
+  'War & Politics': 'جنگ و سیاست',
+};
+
+function persianGenre(name) {
+  return GENRE_FA[name] || name;
+}
+
+let db;
+let indexCache = null;
+
+function database() {
+  if (db) return db;
+  try {
+    const migrated = openCatalogDb();
+    migrated.close();
+  } catch (err) {
+    console.error(
+      '[catalog] schema',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+  db = openCatalogDb({ readOnly: true });
+  return db;
+}
+
+function sendJson(res, status, body, cacheControl = 'no-store') {
+  const payload = JSON.stringify(body);
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', cacheControl);
+  res.end(payload);
+}
+
+function etagMatches(header, etag) {
+  if (!header || !etag) return false;
+  return String(header)
+    .split(',')
+    .some((part) => {
+      const value = part.trim();
+      return value === etag || value === `W/${etag}`;
+    });
+}
+
+function sendBody(req, res, body, { etag, cacheControl, gzip }) {
+  const gzipOk = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+  const encoded = gzipOk ? gzip || zlib.gzipSync(body) : body;
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', cacheControl);
+  res.setHeader('ETag', etag);
+  res.setHeader('Content-Length', String(encoded.length));
+  if (gzipOk) res.setHeader('Content-Encoding', 'gzip');
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  res.end(encoded);
+}
+
+function imdbPosterRel(imdbId) {
+  const id = String(imdbId || '').trim();
+  if (!IMDB_RE.test(id)) return null;
+  return `/api/poster-image?id=${encodeURIComponent(id)}`;
+}
+
+function profileImageRel(name) {
+  const value = String(name || '').trim();
+  if (!value) return null;
+  return `/api/profile-image?name=${encodeURIComponent(value)}`;
+}
+
+function mapCredit(raw) {
+  if (!raw || typeof raw !== 'object' || !raw.name) return null;
+  const name = String(raw.name);
+  return {
+    name,
+    character: raw.character ? String(raw.character) : null,
+    profileUrl: profileImageRel(name),
+  };
+}
+
+function indexRow(row) {
+  return {
+    index: row.sort_index,
+    title: row.title,
+    titleFa: row.title_fa || undefined,
+    year: row.year ?? undefined,
+    imdbId: row.imdb_id,
+    type: row.type,
+    imdbVotes: row.imdb_votes,
+    imdbRating: row.imdb_rating,
+    searchKey: row.search_key,
+    posterUrl: imdbPosterRel(row.imdb_id),
+    urls: [],
+    sourcesLoaded: false,
+  };
+}
+
+function loadIndex(conn) {
+  const revision = getState(conn, 'revision') || '0';
+  const etag = `"${revision}"`;
+  if (indexCache && indexCache.revision === revision) return indexCache;
+  const rows = conn
+    .prepare(
+      `SELECT i.sort_index, i.title, i.title_fa, i.year, i.imdb_id, i.type,
+              i.imdb_votes, i.imdb_rating, i.search_key, m.poster_path
+       FROM items i
+       LEFT JOIN title_meta m ON m.imdb_id = i.imdb_id
+       ORDER BY i.sort_index`,
+    )
+    .all();
+  const json = Buffer.from(JSON.stringify(rows.map(indexRow)));
+  indexCache = { revision, etag, json, gzip: zlib.gzipSync(json) };
+  return indexCache;
+}
+
+function readSources(raw) {
+  try {
+    const parsed = JSON.parse(raw || '{}');
+    return {
+      urls: Array.isArray(parsed.urls) ? parsed.urls : [],
+      seasons: Array.isArray(parsed.seasons) ? parsed.seasons : undefined,
+    };
+  } catch {
+    return { urls: [], seasons: undefined };
+  }
+}
+
+function isoDay(offset) {
+  const date = new Date();
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+function clipOverview(text) {
+  const value = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!value) return null;
+  if (value.length <= 180) return value;
+  const cut = value.slice(0, 180);
+  const sentence = Math.max(cut.lastIndexOf('.'), cut.lastIndexOf('۔'), cut.lastIndexOf('؟'));
+  return sentence > 80 ? cut.slice(0, sentence + 1) : `${cut.trim()}…`;
+}
+
+function archiveSeasonMax(raw) {
+  try {
+    const seasons = JSON.parse(raw || '{}').seasons;
+    if (!Array.isArray(seasons)) return 0;
+    return seasons.reduce((max, season) => Math.max(max, Number(season.season) || 0), 0);
+  } catch {
+    return 0;
+  }
+}
+
+function loadFresh(conn) {
+  const freshYear = new Date().getFullYear();
+  const since = isoDay(-120);
+  const rows = conn
+    .prepare(
+      `SELECT i.imdb_id, i.title, i.title_fa, i.year, i.type, i.imdb_rating,
+              i.sources_json, i.fresh_at, i.fresh_season,
+              m.poster_path, m.backdrop_path, m.overview_fa, m.overview_en, m.genres_json
+       FROM items i
+       LEFT JOIN title_meta m ON m.imdb_id = i.imdb_id
+       WHERE i.year >= ?
+          OR (i.fresh_at IS NOT NULL AND i.fresh_at >= ?)
+       ORDER BY CASE WHEN i.fresh_at >= ? THEN i.fresh_at ELSE '' END DESC,
+                i.imdb_rating DESC
+       LIMIT 16`,
+    )
+    .all(freshYear, since, since);
+  return rows.map((row) => {
+    let genres = [];
+    try {
+      const parsed = JSON.parse(row.genres_json || '[]');
+      if (Array.isArray(parsed)) {
+        genres = parsed.filter((name) => typeof name === 'string').slice(0, 3);
+      }
+    } catch {
+      genres = [];
+    }
+    const have = archiveSeasonMax(row.sources_json);
+    const marked = Number(row.fresh_season);
+    const recentSeason =
+      row.fresh_at && row.fresh_at >= since && marked > 1 && marked <= have ? marked : null;
+    return {
+      imdbId: row.imdb_id,
+      title: row.title,
+      titleFa: row.title_fa || null,
+      year: row.year ?? null,
+      type: row.type,
+      imdbRating: row.imdb_rating ?? null,
+      posterUrl: imdbPosterRel(row.imdb_id),
+      backdropUrl: imdbPosterRel(row.imdb_id),
+      overview: clipOverview(
+        pickDisplayOverview({
+          overview_fa: row.overview_fa,
+          overview_en: row.overview_en,
+        }),
+      ),
+      genres,
+      releasedOn: null,
+      latestSeason: recentSeason,
+    };
+  });
+}
+
+function withEpisodes(conn, seasons) {
+  if (!Array.isArray(seasons) || seasons.length === 0) return seasons;
+  const urls = [];
+  for (const season of seasons) {
+    for (const option of season.options || []) {
+      if (option && typeof option.folderUrl === 'string' && option.folderUrl) {
+        urls.push(option.folderUrl.endsWith('/') ? option.folderUrl : `${option.folderUrl}/`);
+      }
+    }
+  }
+  const unique = [...new Set(urls)];
+  if (!unique.length) return seasons;
+  let rows = [];
+  try {
+    const placeholders = unique.map(() => '?').join(', ');
+    rows = conn
+      .prepare(
+        `SELECT folder_url, episodes_json FROM folder_episodes
+         WHERE status = 'ok' AND folder_url IN (${placeholders})`,
+      )
+      .all(...unique);
+  } catch {
+    return seasons;
+  }
+  const byUrl = new Map();
+  for (const row of rows) {
+    try {
+      const parsed = JSON.parse(row.episodes_json || '[]');
+      if (Array.isArray(parsed) && parsed.length) byUrl.set(row.folder_url, parsed);
+    } catch {
+      // skip a bad row
+    }
+  }
+  if (!byUrl.size) return seasons;
+  return seasons.map((season) => ({
+    ...season,
+    options: (season.options || []).map((option) => {
+      const key =
+        option && typeof option.folderUrl === 'string'
+          ? option.folderUrl.endsWith('/')
+            ? option.folderUrl
+            : `${option.folderUrl}/`
+          : '';
+      const episodes = byUrl.get(key);
+      return episodes ? { ...option, episodes } : option;
+    }),
+  }));
+}
+
+function loadTitle(conn, imdbId) {
+  const row = conn.prepare('SELECT * FROM items WHERE imdb_id = ?').get(imdbId);
+  if (!row) return null;
+  const meta = conn.prepare('SELECT * FROM title_meta WHERE imdb_id = ?').get(imdbId);
+  const sources = readSources(row.sources_json);
+  let genres = [];
+  let cast = [];
+  let director = null;
+  if (meta) {
+    try {
+      const parsed = JSON.parse(meta.genres_json || '[]');
+      if (Array.isArray(parsed)) {
+        genres = parsed
+          .filter((name) => typeof name === 'string')
+          .map((name) => persianGenre(name.trim()));
+      }
+    } catch {
+      genres = [];
+    }
+    try {
+      const parsed = JSON.parse(meta.cast_json || '[]');
+      if (Array.isArray(parsed)) {
+        cast = parsed.map(mapCredit).filter(Boolean);
+      }
+    } catch {
+      cast = [];
+    }
+    try {
+      director = mapCredit(meta.director_json ? JSON.parse(meta.director_json) : null);
+    } catch {
+      director = null;
+    }
+  }
+  const overview = pickDisplayOverview(meta);
+  return {
+    index: row.sort_index,
+    title: row.title,
+    titleFa: row.title_fa || undefined,
+    year: row.year ?? undefined,
+    imdbId: row.imdb_id,
+    type: row.type,
+    imdbVotes: row.imdb_votes,
+    imdbRating: row.imdb_rating,
+    searchKey: row.search_key,
+    urls: sources.urls,
+    seasons: withEpisodes(conn, sources.seasons),
+    posterUrl: imdbPosterRel(row.imdb_id),
+    sourcesLoaded: true,
+    addedAt: row.added_at || null,
+    updatedAt: row.updated_at || null,
+    details: meta
+      ? {
+          overview: overview || null,
+          runtime: meta.runtime ?? null,
+          genres,
+          director,
+          cast,
+          backdropUrl: imdbPosterRel(row.imdb_id),
+        }
+      : null,
+  };
+}
+
+function handleCatalog(req, res, parsed) {
+  const pathname = parsed.pathname || '';
+  if (!pathname.startsWith('/api/catalog')) return false;
+  if (req.method === 'OPTIONS') {
+    res.statusCode = 204;
+    res.end();
+    return true;
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    sendJson(res, 405, { error: 'METHOD' });
+    return true;
+  }
+
+  let conn;
+  try {
+    conn = database();
+  } catch (err) {
+    sendJson(res, 503, {
+      error: 'CATALOG_UNAVAILABLE',
+      detail: err instanceof Error ? err.message : String(err),
+    });
+    return true;
+  }
+  if (!conn) {
+    sendJson(res, 503, { error: 'CATALOG_EMPTY' });
+    return true;
+  }
+
+  if (pathname === '/api/catalog/version') {
+    const count = Number(getState(conn, 'count') || '0');
+    sendJson(res, 200, {
+      revision: getState(conn, 'revision') || '0',
+      updatedAt: getState(conn, 'updated_at') || null,
+      count: Number.isFinite(count) ? count : 0,
+    });
+    return true;
+  }
+
+  if (pathname === '/api/catalog/fresh') {
+    sendJson(res, 200, loadFresh(conn));
+    return true;
+  }
+
+  if (pathname === '/api/catalog/index') {
+    const payload = loadIndex(conn);
+    if (etagMatches(req.headers['if-none-match'], payload.etag)) {
+      res.statusCode = 304;
+      res.setHeader('ETag', payload.etag);
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.end();
+      return true;
+    }
+    sendBody(req, res, payload.json, {
+      etag: payload.etag,
+      gzip: payload.gzip,
+      cacheControl: 'public, max-age=3600',
+    });
+    return true;
+  }
+
+  if (pathname === '/api/catalog/person') {
+    const name = String(parsed.searchParams.get('name') || '').trim();
+    if (!name) {
+      sendJson(res, 400, { error: 'BAD_NAME' });
+      return true;
+    }
+    return loadPerson(conn, name).then(
+      (person) => {
+        if (!person) sendJson(res, 404, { error: 'NOT_FOUND' });
+        else sendJson(res, 200, person);
+        return true;
+      },
+      (err) => {
+        if (!res.headersSent) {
+          sendJson(res, 500, {
+            error: 'PERSON',
+            detail: err instanceof Error ? err.message : String(err),
+          });
+        }
+        return true;
+      },
+    );
+  }
+
+  const titleMatch = pathname.match(/^\/api\/catalog\/title\/([^/]+)$/);
+  if (titleMatch) {
+    const imdbId = decodeURIComponent(titleMatch[1] || '').trim();
+    if (!IMDB_RE.test(imdbId)) {
+      sendJson(res, 400, { error: 'BAD_ID' });
+      return true;
+    }
+    const title = loadTitle(conn, imdbId);
+    if (!title) {
+      sendJson(res, 404, { error: 'NOT_FOUND' });
+      return true;
+    }
+    sendJson(res, 200, title);
+    return true;
+  }
+
+  sendJson(res, 404, { error: 'NOT_FOUND' });
+  return true;
+}
+
+module.exports = {
+  handleCatalog,
+};

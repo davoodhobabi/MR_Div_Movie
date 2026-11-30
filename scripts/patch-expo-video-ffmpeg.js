@@ -259,7 +259,18 @@ const FS_HELPERS = `
 function patchFullscreenActivity(filePath) {
   let src = fs.readFileSync(filePath, 'utf8');
   if (src.includes(FS_FORCE_MARKER)) {
-    return false;
+    if (src.includes('private fun bindPlayerWhenSurfaceReady')) {
+      return false;
+    }
+    src = src.replace(
+      /\n  override fun onPostCreate\(savedInstanceState: Bundle\?\) \{/,
+      `\n${FS_HELPERS}\n  override fun onPostCreate(savedInstanceState: Bundle?) {`,
+    );
+    if (!src.includes('private fun bindPlayerWhenSurfaceReady')) {
+      throw new Error('Failed to inject FullscreenPlayerActivity force-keyframe helpers');
+    }
+    fs.writeFileSync(filePath, src);
+    return true;
   }
 
   src = ensureFullscreenImports(src);
@@ -323,8 +334,12 @@ function patchFullscreenActivity(filePath) {
 }
 
 const FIRST_FRAME_MARKER = 'DMovie first-frame: surface size only';
-const INPLACE_FS_MARKER = 'DMovie in-place fullscreen (no surface switch)';
+const INPLACE_FS_MARKER = 'DMovie in-place fullscreen (no surface switch) v3';
+const ORIENTATION_RESTORE_MARKER = 'DMovie restore pre-fullscreen orientation v5';
+const INPLACE_FS_MARKER_LEGACY = 'DMovie in-place fullscreen (no surface switch)';
+const INPLACE_FS_UI_MARKER = 'DMovie immersive fullscreen system UI v4';
 const SURFACE_ALPHA_MARKER = 'DMovie never hide video surface';
+const NAV_BAR_RESTORE = '#07080C';
 
 function patchFirstFrameGenerator(filePath) {
   let src = fs.readFileSync(filePath, 'utf8');
@@ -433,46 +448,139 @@ function ensureVideoViewFullscreenImports(src) {
       'import android.view.View\nimport android.view.WindowInsets\nimport android.view.WindowInsetsController\n',
     );
   }
+  if (!out.includes('import androidx.core.view.WindowCompat')) {
+    out = out.replace(
+      'import androidx.media3.common.Tracks\n',
+      'import androidx.core.view.WindowCompat\nimport androidx.media3.common.Tracks\n',
+    );
+  }
   return out;
 }
 
-const INPLACE_FS_METHODS = `
-  private var orientationBeforeFullscreen: Int = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-
-  private fun applyFullscreenSystemUi(hide: Boolean) {
+const APPLY_FULLSCREEN_SYSTEM_UI = `  private fun applyFullscreenSystemUi(hide: Boolean) {
+    // ${INPLACE_FS_UI_MARKER}
     val window = currentActivity.window
+    val chrome = Color.parseColor("${NAV_BAR_RESTORE}")
+    if (hide) {
+      WindowCompat.setDecorFitsSystemWindows(window, false)
+      @Suppress("DEPRECATION")
+      window.statusBarColor = Color.BLACK
+      @Suppress("DEPRECATION")
+      window.navigationBarColor = Color.BLACK
+    } else {
+      WindowCompat.setDecorFitsSystemWindows(window, true)
+      @Suppress("DEPRECATION")
+      window.statusBarColor = chrome
+      @Suppress("DEPRECATION")
+      window.navigationBarColor = chrome
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      val controller = window.insetsController ?: return
-      if (hide) {
-        controller.systemBarsBehavior =
-          WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-      } else {
-        controller.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+      window.insetsController?.let { controller ->
+        if (hide) {
+          controller.systemBarsBehavior =
+            WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+          controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+        } else {
+          controller.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+        }
       }
     } else {
       @Suppress("DEPRECATION")
       window.decorView.systemUiVisibility = if (hide) {
         (
-          View.SYSTEM_UI_FLAG_FULLSCREEN
-            or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-            or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+          View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            or View.SYSTEM_UI_FLAG_FULLSCREEN
           )
       } else {
         View.SYSTEM_UI_FLAG_VISIBLE
       }
     }
+  }`;
+
+const ORIENTATION_HELPERS = `
+  private fun captureFixedOrientation(): Int {
+    // ${ORIENTATION_RESTORE_MARKER}
+    val rotation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      currentActivity.display?.rotation ?: android.view.Surface.ROTATION_0
+    } else {
+      @Suppress("DEPRECATION")
+      currentActivity.windowManager.defaultDisplay.rotation
+    }
+    return when (rotation) {
+      android.view.Surface.ROTATION_90 -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+      android.view.Surface.ROTATION_180 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+      android.view.Surface.ROTATION_270 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+      else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
   }
 
+  private fun applyFixedOrientation(orientation: Int) {
+    if (currentActivity.requestedOrientation == orientation) {
+      currentActivity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+    currentActivity.requestedOrientation = orientation
+  }
 `;
+
+const INPLACE_FS_METHODS = `
+  private var orientationBeforeFullscreen: Int = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+${ORIENTATION_HELPERS}
+${APPLY_FULLSCREEN_SYSTEM_UI}
+
+`;
+
+function upgradeOrientationRestore(src) {
+  if (src.includes(ORIENTATION_RESTORE_MARKER)) {
+    return { src, changed: false };
+  }
+  const anchor =
+    '  private var orientationBeforeFullscreen: Int = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT\n';
+  if (!src.includes(anchor)) {
+    return { src, changed: false };
+  }
+  let next = src.replace(anchor, `${anchor}${ORIENTATION_HELPERS}\n`);
+  next = next.replace(
+    'orientationBeforeFullscreen = currentActivity.requestedOrientation',
+    'orientationBeforeFullscreen = captureFixedOrientation()',
+  );
+  next = next.replace(
+    'currentActivity.requestedOrientation = orientationBeforeFullscreen',
+    'applyFixedOrientation(orientationBeforeFullscreen)',
+  );
+  if (!next.includes(ORIENTATION_RESTORE_MARKER)) {
+    return { src, changed: false };
+  }
+  return { src: next, changed: true };
+}
+
+function replaceApplyFullscreenSystemUi(src) {
+  if (src.includes(INPLACE_FS_UI_MARKER)) {
+    return src;
+  }
+  const re =
+    /  private fun applyFullscreenSystemUi\(hide: Boolean\) \{[\s\S]*?\n  \}\n/;
+  if (!re.test(src)) {
+    return src;
+  }
+  return src.replace(re, `${APPLY_FULLSCREEN_SYSTEM_UI}\n`);
+}
 
 function patchVideoViewInPlaceFullscreen(filePath) {
   let src = fs.readFileSync(filePath, 'utf8');
   src = ensureVideoViewFullscreenImports(src);
+  let changed = false;
 
   const injectHelpers = () => {
     if (src.includes('private fun applyFullscreenSystemUi')) {
+      const next = replaceApplyFullscreenSystemUi(src);
+      if (next !== src) {
+        src = next;
+        changed = true;
+      }
       return;
     }
     if (!src.includes('  fun applySurfaceViewVisibility() {')) {
@@ -482,13 +590,26 @@ function patchVideoViewInPlaceFullscreen(filePath) {
       '  fun applySurfaceViewVisibility() {',
       `${INPLACE_FS_METHODS}  fun applySurfaceViewVisibility() {`,
     );
+    changed = true;
   };
 
-  if (src.includes(INPLACE_FS_MARKER)) {
-    const before = src;
+  const hasInplace =
+    src.includes(INPLACE_FS_MARKER) || src.includes(INPLACE_FS_MARKER_LEGACY);
+
+  if (hasInplace) {
     injectHelpers();
-    if (src === before) {
+    if (src.includes(INPLACE_FS_MARKER_LEGACY) && !src.includes(INPLACE_FS_MARKER)) {
+      src = src.replace(INPLACE_FS_MARKER_LEGACY, INPLACE_FS_MARKER);
+      changed = true;
+    }
+    const upgraded = upgradeOrientationRestore(src);
+    src = upgraded.src;
+    if (upgraded.changed) changed = true;
+    if (!changed) {
       return false;
+    }
+    if (!src.includes(INPLACE_FS_UI_MARKER)) {
+      throw new Error('Failed to upgrade immersive fullscreen system UI');
     }
     fs.writeFileSync(filePath, src);
     return true;
@@ -522,7 +643,7 @@ function patchVideoViewInPlaceFullscreen(filePath) {
       return
     }
     isInFullscreen = true
-    orientationBeforeFullscreen = currentActivity.requestedOrientation
+    orientationBeforeFullscreen = captureFixedOrientation()
     currentActivity.requestedOrientation = fullscreenOptions.orientation.toActivityOrientation()
     applyFullscreenSystemUi(true)
     playerView.findViewById<ImageButton>(androidx.media3.ui.R.id.exo_fullscreen)
@@ -551,7 +672,7 @@ function patchVideoViewInPlaceFullscreen(filePath) {
       return
     }
     applyFullscreenSystemUi(false)
-    currentActivity.requestedOrientation = orientationBeforeFullscreen
+    applyFixedOrientation(orientationBeforeFullscreen)
     val fullScreenButton: ImageButton = playerView.findViewById(androidx.media3.ui.R.id.exo_fullscreen)
     fullScreenButton.setImageResource(androidx.media3.ui.R.drawable.exo_icon_fullscreen_enter)
     onFullscreenExit(Unit)
@@ -566,7 +687,7 @@ function patchVideoViewInPlaceFullscreen(filePath) {
 
   injectHelpers();
 
-  if (!src.includes(INPLACE_FS_MARKER) || !src.includes('private fun applyFullscreenSystemUi')) {
+  if (!src.includes(INPLACE_FS_MARKER) || !src.includes(INPLACE_FS_UI_MARKER)) {
     throw new Error('Failed to inject in-place fullscreen');
   }
   fs.writeFileSync(filePath, src);

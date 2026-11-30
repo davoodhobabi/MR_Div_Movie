@@ -35,6 +35,7 @@ function AppShell() {
           }}
         />
         <Stack.Screen name="title/[id]" options={{ title: 'عنوان' }} />
+        <Stack.Screen name="person/[id]" options={{ title: 'شخص' }} />
       </Stack>
     </>
   );

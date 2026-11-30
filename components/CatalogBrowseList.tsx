@@ -5,6 +5,7 @@ import {
   FlatList,
   PixelRatio,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
   View,
@@ -38,7 +39,7 @@ export function CatalogBrowseList({
   emptyHint,
   searchable = true,
 }: CatalogBrowseListProps) {
-  const { isFavorite, toggleFavorite } = useCatalog();
+  const { isFavorite, toggleFavorite, status, refresh } = useCatalog();
   const [query, setQuery] = useState('');
   const tabBarPad = useFloatingTabBarPadding();
   const { width, gutter, columns, gridGap, isTv } = useLayout();
@@ -102,6 +103,8 @@ export function CatalogBrowseList({
   ).current;
 
   const countLabel = strings.browseCount(visible.length.toLocaleString('fa-IR'));
+  const pending = status === 'loading' && items.length === 0;
+  const failed = status === 'error' && items.length === 0;
 
   return (
     <View style={styles.root}>
@@ -172,10 +175,30 @@ export function CatalogBrowseList({
         ListEmptyComponent={
           <View style={styles.empty}>
             <Glass style={styles.emptyIcon}>
-              <Ionicons name={emptyIcon} size={28} color={colors.accent} />
+              <Ionicons
+                name={failed ? 'cloud-offline-outline' : emptyIcon}
+                size={28}
+                color={colors.accent}
+              />
             </Glass>
-            <Text style={styles.emptyTitle}>{emptyTitle}</Text>
-            {emptyHint ? <Text style={styles.emptyHint}>{emptyHint}</Text> : null}
+            <Text style={styles.emptyTitle}>
+              {pending
+                ? strings.catalogLoading
+                : failed
+                  ? strings.catalogLoadError
+                  : emptyTitle}
+            </Text>
+            {failed ? (
+              <Pressable
+                onPress={() => refresh()}
+                accessibilityRole="button"
+                accessibilityLabel={strings.catalogRetry}
+              >
+                <Text style={styles.emptyRetry}>{strings.catalogRetry}</Text>
+              </Pressable>
+            ) : emptyHint ? (
+              <Text style={styles.emptyHint}>{emptyHint}</Text>
+            ) : null}
           </View>
         }
       />
@@ -241,5 +264,11 @@ const styles = StyleSheet.create({
     fontFamily: fonts.regular,
     textAlign: 'center',
     lineHeight: 22,
+  },
+  emptyRetry: {
+    color: colors.accent,
+    fontSize: 15,
+    fontFamily: fonts.medium,
+    textAlign: 'center',
   },
 });

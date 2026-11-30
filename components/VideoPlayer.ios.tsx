@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { strings } from '../constants/strings';
+import { fetchCreditsAt } from '../lib/player/creditsCue';
 import { colors, fonts, radii, spacing } from '../constants/theme';
 import { encodeMediaUrl } from '../lib/catalog/videoSource';
 import { pickPreferredNamedTrack } from '../lib/player/subtitlePicker';
@@ -29,6 +30,9 @@ type VideoPlayerProps = {
   initialTime?: number;
   onFullscreenChange?: (fullscreen: boolean) => void;
   onProgress?: (progress: { currentTime: number; duration: number }) => void;
+  onNextEpisode?: () => void;
+  nextEpisodeEnabled?: boolean;
+  nextEpisodeLabel?: string;
 };
 
 async function lockOrientation(fullscreen: boolean) {
@@ -69,6 +73,9 @@ export function VideoPlayer({
   initialTime = 0,
   onFullscreenChange,
   onProgress,
+  onNextEpisode,
+  nextEpisodeEnabled = false,
+  nextEpisodeLabel = strings.nextEpisode,
 }: VideoPlayerProps) {
   const sourceUri = useMemo(() => encodeMediaUrl(uri), [uri]);
   const insets = useSafeAreaInsets();
@@ -76,6 +83,8 @@ export function VideoPlayer({
   const selectedRef = useRef(false);
   const preferredSubId = useRef<number | null>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const creditsHold = useRef(false);
+  const creditsDismissed = useRef(false);
   const scrubbing = useRef(false);
   const durationRef = useRef(0);
   const didResume = useRef(false);
@@ -91,6 +100,8 @@ export function VideoPlayer({
   const [muted, setMuted] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
+  const [creditsAt, setCreditsAt] = useState<number | null>(null);
+  const [creditsHot, setCreditsHot] = useState(false);
   const [position, setPosition] = useState(0);
   const [duration, setDuration] = useState(0);
   const [subtitleTracks, setSubtitleTracks] = useState<VLCTrack[]>([]);
@@ -107,7 +118,7 @@ export function VideoPlayer({
 
   const scheduleHide = useCallback((isPaused: boolean) => {
     clearHideTimer();
-    if (isPaused) return;
+    if (isPaused || creditsHold.current) return;
     hideTimer.current = setTimeout(() => {
       setControlsVisible(false);
     }, HIDE_CONTROLS_MS);
@@ -155,6 +166,39 @@ export function VideoPlayer({
     scheduleHide(paused);
     return clearHideTimer;
   }, [paused, scheduleHide]);
+
+  const wantsCredits = Boolean(onNextEpisode);
+  useEffect(() => {
+    let cancelled = false;
+    setCreditsAt(null);
+    creditsHold.current = false;
+    creditsDismissed.current = false;
+    setCreditsHot(false);
+    if (!wantsCredits) return;
+    void fetchCreditsAt(sourceUri).then((at) => {
+      if (!cancelled) setCreditsAt(at);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceUri, wantsCredits]);
+
+  useEffect(() => {
+    if (creditsAt == null || !onNextEpisode || !nextEpisodeEnabled) return;
+    if (position + 0.35 < creditsAt) {
+      if (creditsHold.current || creditsDismissed.current) {
+        creditsHold.current = false;
+        creditsDismissed.current = false;
+        setCreditsHot(false);
+      }
+      return;
+    }
+    if (creditsHold.current || creditsDismissed.current) return;
+    creditsHold.current = true;
+    setCreditsHot(true);
+    clearHideTimer();
+    setControlsVisible(true);
+  }, [position, creditsAt, onNextEpisode, nextEpisodeEnabled]);
 
   const applyProgress = (currentTime: number, nextDuration: number) => {
     if (nextDuration > 0) setDuration(nextDuration);
@@ -286,7 +330,14 @@ export function VideoPlayer({
         <View style={styles.controlsRoot} pointerEvents="box-none">
           <Pressable
             style={StyleSheet.absoluteFill}
-            onPress={() => setControlsVisible(false)}
+            onPress={() => {
+              if (creditsHold.current) {
+                creditsHold.current = false;
+                creditsDismissed.current = true;
+                setCreditsHot(false);
+              }
+              setControlsVisible(false);
+            }}
             accessibilityRole="button"
             accessibilityLabel={strings.nowPlaying}
           />
@@ -345,6 +396,23 @@ export function VideoPlayer({
                   showControls();
                 }}
               />
+              {onNextEpisode ? (
+                <Pressable
+                  onPress={nextEpisodeEnabled ? onNextEpisode : undefined}
+                  disabled={!nextEpisodeEnabled}
+                  accessibilityRole="button"
+                  accessibilityLabel={nextEpisodeLabel}
+                  accessibilityState={{ disabled: !nextEpisodeEnabled, selected: creditsHot }}
+                  style={({ pressed }) => [
+                    styles.nextBtn,
+                    creditsHot && nextEpisodeEnabled && styles.nextBtnHot,
+                    !nextEpisodeEnabled && styles.nextBtnOff,
+                    pressed && nextEpisodeEnabled && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.nextBtnText}>{nextEpisodeLabel}</Text>
+                </Pressable>
+              ) : null}
               <View style={styles.bottomSpacer} />
               <ControlButton
                 icon={fullscreen ? 'contract' : 'expand'}
@@ -632,6 +700,26 @@ const styles = StyleSheet.create({
   },
   bottomSpacer: {
     flex: 1,
+  },
+  nextBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.34)',
+  },
+  nextBtnHot: {
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
+  },
+  nextBtnOff: {
+    opacity: 0.38,
+  },
+  nextBtnText: {
+    color: '#fff',
+    fontFamily: fonts.bold,
+    fontSize: 14,
   },
   ctrl: {
     minWidth: 28,
