@@ -232,7 +232,7 @@ function TabItem({
       onFocus={(event) => {
         tvFocus.props.onFocus?.();
         menu?.onMenuFocus();
-        if (selected) menu?.registerMenu(hostRef.current);
+        if (isTv && selected) menu?.registerMenu(hostRef.current);
         void event;
       }}
       onBlur={(event) => {

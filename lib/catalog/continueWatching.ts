@@ -82,6 +82,14 @@ function parseEntries(raw: string | null): ContinueWatchingEntry[] {
   }
 }
 
+export function coerceContinueEntries(value: unknown): ContinueWatchingEntry[] {
+  try {
+    return parseEntries(JSON.stringify(value));
+  } catch {
+    return [];
+  }
+}
+
 export async function getContinueWatching(): Promise<ContinueWatchingEntry[]> {
   try {
     return parseEntries(await AsyncStorage.getItem(CONTINUE_KEY));

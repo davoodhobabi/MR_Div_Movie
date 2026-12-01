@@ -1,3 +1,4 @@
+import { authorizedFetch } from '../auth/http';
 import type { CatalogItem } from './types';
 import { catalogApiUrl, imdbPosterProxyUrl, profileImageProxyUrl } from './webProxy';
 
@@ -56,7 +57,7 @@ export async function fetchPerson(name: string): Promise<PersonPage> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   try {
-    const response = await fetch(
+    const response = await authorizedFetch(
       catalogApiUrl(`/api/catalog/person?name=${encodeURIComponent(name)}`),
       { signal: controller.signal },
     );

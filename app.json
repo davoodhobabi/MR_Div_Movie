@@ -79,7 +79,15 @@
           }
         }
       ],
-      "expo-image"
+      "expo-image",
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "برای ورود دستگاه دیگر، دوربین کد را اسکن می‌کند.",
+          "recordAudioAndroid": false
+        }
+      ]
     ]
   }
 }

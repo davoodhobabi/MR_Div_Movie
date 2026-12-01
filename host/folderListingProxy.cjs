@@ -62,8 +62,24 @@ function requestUrl(req) {
 
 function applyCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Accept, Content-Type, Range');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, DELETE, OPTIONS');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Accept, Authorization, Content-Type, Range, If-None-Match',
+  );
+}
+
+function loadPrepareV2() {
+  const fs = require('fs');
+  const path = require('path');
+  const candidates = [
+    path.join(__dirname, 'v2Api.cjs'),
+    path.join(__dirname, '..', '..', 'host', 'v2Api.cjs'),
+  ];
+  for (const file of candidates) {
+    if (fs.existsSync(file)) return require(file).prepareV2;
+  }
+  return null;
 }
 
 async function handleFolderListing(req, res, options = {}) {
@@ -283,9 +299,22 @@ async function handleMediaRange(req, res, options = {}) {
 
 function startLocalFolderProxy(port = DEV_PROXY_PORT) {
   if (global.__dmovieFolderProxyStarted) return port;
+  const prepareV2 = loadPrepareV2();
   const server = http.createServer((req, res) => {
     applyCors(res);
-    void handlePosterImage(req, res)
+    void (async () => {
+      if (prepareV2 && String(req.url || '').startsWith('/api/v2/')) {
+        const gate = await prepareV2(req, res);
+        if (gate.done) return true;
+      }
+      if (req.method === 'OPTIONS') {
+        res.statusCode = 204;
+        res.end();
+        return true;
+      }
+      return false;
+    })()
+      .then((done) => (done ? true : handlePosterImage(req, res)))
       .then((handled) => (handled ? true : handleTmdbImage(req, res)))
       .then((handled) => (handled ? true : handleProfileImage(req, res)))
       .then((handled) => (handled ? true : handleFolderListing(req, res)))

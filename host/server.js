@@ -20,6 +20,7 @@ const { handleTmdbImage } = require('./tmdbImage.cjs');
 const { handleProfileImage } = require('./profileImage.cjs');
 const { handleCatalog } = require('./catalogApi.cjs');
 const { startCatalogSchedule } = require('./catalogSchedule.cjs');
+const { prepareV2 } = require('./v2Api.cjs');
 
 const PORT = Number(process.env.PORT || 3000);
 const DIST = path.join(__dirname, 'dist');
@@ -58,8 +59,11 @@ function log(...args) {
 
 function applyCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Accept, Content-Type, Range, If-None-Match');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, DELETE, OPTIONS');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Accept, Authorization, Content-Type, Range, If-None-Match',
+  );
   res.setHeader('Access-Control-Expose-Headers', 'ETag');
 }
 
@@ -194,14 +198,25 @@ function handleStatic(req, res, parsed) {
 
 const server = http.createServer((req, res) => {
   const host = req.headers.host || `localhost:${PORT}`;
-  const parsed = new URL(req.url || '/', `http://${host}`);
+  let parsed = new URL(req.url || '/', `http://${host}`);
   const isApi = parsed.pathname === '/health' || parsed.pathname.startsWith('/api/');
   if (isApi) applyCors(res);
-  if (isApi) {
-    log(req.method, parsed.pathname, parsed.searchParams.get('url') || '', req.headers.range || '');
-  }
 
-  void handleHealth(req, res, parsed)
+  void (async () => {
+    if (parsed.pathname.startsWith('/api/v2/')) {
+      const gate = await prepareV2(req, res);
+      if (gate.done) return true;
+      parsed = new URL(req.url || '/', `http://${host}`);
+    }
+    if (isApi && req.method === 'OPTIONS') {
+      res.statusCode = 204;
+      res.end();
+      return true;
+    }
+    if (isApi) log(req.method, parsed.pathname);
+    return false;
+  })()
+    .then((done) => (done ? true : handleHealth(req, res, parsed)))
     .then((handled) => (handled ? true : handleCatalog(req, res, parsed)))
     .then((handled) => (handled ? true : handleSubtitles(req, res, parsed)))
     .then((handled) => (handled ? true : handlePosterImage(req, res)))

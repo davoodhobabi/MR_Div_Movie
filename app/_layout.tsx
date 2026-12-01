@@ -1,18 +1,53 @@
 import '../lib/rtl';
+import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from 'expo-font';
-import { Stack } from 'expo-router';
+import { Stack, usePathname, useRouter } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
+import { LoginGate } from '../components/LoginGate';
+import { TvPressable } from '../components/TvPressable';
 import { colors, fonts } from '../constants/theme';
+import { strings } from '../constants/strings';
+import { AuthProvider, useAuth } from '../context/AuthContext';
 import { CatalogProvider } from '../context/CatalogContext';
 import { isAndroidTv } from '../lib/tv';
+
+function StackBackButton() {
+  const router = useRouter();
+  return (
+    <TvPressable
+      onPress={() => {
+        if (router.canGoBack()) router.back();
+        else router.replace('/(tabs)');
+      }}
+      hitSlop={12}
+      accessibilityRole="button"
+      accessibilityLabel={strings.backStep}
+      style={styles.backButton}
+    >
+      <Ionicons name="chevron-forward" size={28} color={colors.text} />
+    </TvPressable>
+  );
+}
+
+function ResumePair() {
+  const { pendingPairCode } = useAuth();
+  const router = useRouter();
+  const path = usePathname();
+  useEffect(() => {
+    if (!pendingPairCode || path === '/pair') return;
+    router.replace(`/pair?code=${encodeURIComponent(pendingPairCode)}`);
+  }, [path, pendingPairCode, router]);
+  return null;
+}
 
 function AppShell() {
   return (
     <>
       <StatusBar style="light" />
+      <ResumePair />
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: colors.background },
@@ -36,8 +71,41 @@ function AppShell() {
         />
         <Stack.Screen name="title/[id]" options={{ title: 'عنوان' }} />
         <Stack.Screen name="person/[id]" options={{ title: 'شخص' }} />
+        <Stack.Screen
+          name="pair"
+          options={{
+            title: strings.loginPairTitle,
+            headerBackVisible: false,
+            headerLeft: () => <StackBackButton />,
+          }}
+        />
+        <Stack.Screen
+          name="pair-scan"
+          options={{
+            title: strings.loginScan,
+            headerBackVisible: false,
+            headerLeft: () => <StackBackButton />,
+          }}
+        />
       </Stack>
     </>
+  );
+}
+
+function SessionGate() {
+  const { status } = useAuth();
+  if (status === 'loading') {
+    return (
+      <View style={styles.root}>
+        <ActivityIndicator color={colors.text} />
+      </View>
+    );
+  }
+  if (status !== 'in') return <LoginGate />;
+  return (
+    <CatalogProvider>
+      <AppShell />
+    </CatalogProvider>
   );
 }
 
@@ -86,9 +154,9 @@ export default function RootLayout() {
 
   return (
     <View style={styles.root}>
-      <CatalogProvider>
-        <AppShell />
-      </CatalogProvider>
+      <AuthProvider>
+        <SessionGate />
+      </AuthProvider>
     </View>
   );
 }
@@ -98,5 +166,11 @@ const styles = StyleSheet.create({
     flex: 1,
     width: '100%',
     backgroundColor: colors.background,
+  },
+  backButton: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

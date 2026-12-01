@@ -33,11 +33,13 @@ export function TvMenuFocusProvider({ children }: { children: ReactNode }) {
   const [focusPulse, setFocusPulse] = useState(0);
 
   const registerMenu = useCallback((host: unknown) => {
+    if (!isAndroidTv()) return;
     const tag = host ? findNodeHandle(host as never) : null;
     setMenuTag((prev) => (prev === tag ? prev : tag));
   }, []);
 
   const registerEntry = useCallback((host: unknown) => {
+    if (!isAndroidTv()) return;
     const tag = host ? findNodeHandle(host as never) : null;
     setEntryTag((prev) => (prev === tag ? prev : tag));
   }, []);

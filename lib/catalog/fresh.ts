@@ -1,3 +1,4 @@
+import { authorizedFetch } from '../auth/http';
 import type { CatalogItem } from './types';
 import { catalogApiUrl, imdbPosterProxyUrl } from './webProxy';
 
@@ -57,7 +58,7 @@ export async function fetchFresh(): Promise<FreshItem[]> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   try {
-    const response = await fetch(catalogApiUrl('/api/catalog/fresh'), {
+    const response = await authorizedFetch(catalogApiUrl('/api/catalog/fresh'), {
       signal: controller.signal,
     });
     if (!response.ok) throw new Error(`HTTP_${response.status}`);

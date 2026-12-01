@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { authorizedFetch } from '../auth/http';
 import type { FolderEpisode } from './types';
 import { webCatalogApiUrl } from './webProxy';
 
@@ -139,7 +140,7 @@ async function fetchHtml(url: string): Promise<string> {
   try {
     let lastError: Error | null = null;
     for (const requestUrl of listingRequestUrls(url)) {
-      const response = await fetch(requestUrl, {
+      const response = await authorizedFetch(requestUrl, {
         method: 'GET',
         headers,
         signal: controller.signal,

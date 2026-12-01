@@ -1,3 +1,4 @@
+import { authorizedFetch } from '../auth/http';
 import type { CatalogCredit, CatalogDetails, IndexedCatalogItem } from './types';
 import { catalogApiUrl, imdbPosterProxyUrl, profileImageProxyUrl } from './webProxy';
 
@@ -18,7 +19,7 @@ async function request(path: string, headers?: Record<string, string>): Promise<
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutFor(path));
   try {
-    return await fetch(catalogApiUrl(path), {
+    return await authorizedFetch(catalogApiUrl(path), {
       headers,
       signal: controller.signal,
     });

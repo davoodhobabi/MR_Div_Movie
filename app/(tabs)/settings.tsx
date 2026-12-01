@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -10,6 +11,7 @@ import { TvPressable } from '../../components/TvPressable';
 import { strings } from '../../constants/strings';
 import { colors, fonts, radii, spacing } from '../../constants/theme';
 import { useCatalog } from '../../context/CatalogContext';
+import { useAuth } from '../../context/AuthContext';
 import { GlassScreen } from '../../context/GlassContext';
 import { fetchDonitoGoal, type DonitoGoal } from '../../lib/donito';
 import { useLayout } from '../../lib/layout';
@@ -51,8 +53,10 @@ function DownloadCard({
 
 export default function SettingsScreen() {
   const { count } = useCatalog();
+  const { logout } = useAuth();
+  const router = useRouter();
   const tabBarPad = useFloatingTabBarPadding();
-  const { isTablet, gutter } = useLayout();
+  const { isTablet, isTv, gutter } = useLayout();
   const [goal, setGoal] = useState<DonitoGoal | null>(null);
 
   useEffect(() => {
@@ -153,6 +157,35 @@ export default function SettingsScreen() {
               </Glass>
             </TvPressable>
           )}
+
+          {isTv ? null : (
+            <TvPressable
+              onPress={() => router.push('/pair')}
+              style={({ pressed }) => [pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel={strings.loginScan}
+            >
+              <Glass style={styles.supportRow}>
+                <Ionicons name="qr-code-outline" size={16} color={colors.text} />
+                <Text style={styles.supportText}>{strings.loginScan}</Text>
+              </Glass>
+            </TvPressable>
+          )}
+
+          <TvPressable
+            onPress={() => {
+              router.replace('/');
+              void logout();
+            }}
+            style={({ pressed }) => [pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel={strings.loginLogout}
+          >
+            <Glass style={styles.supportRow}>
+              <Ionicons name="log-out-outline" size={16} color={colors.text} />
+              <Text style={styles.supportText}>{strings.loginLogout}</Text>
+            </Glass>
+          </TvPressable>
         </ScrollView>
       </SafeAreaView>
     </GlassScreen>

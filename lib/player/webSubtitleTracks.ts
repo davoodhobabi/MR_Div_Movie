@@ -1,5 +1,6 @@
 import type { VideoPlayer as ExpoVideoPlayer, SubtitleTrack } from 'expo-video';
 import { Platform } from 'react-native';
+import { authorizedFetch } from '../auth/http';
 import { webCatalogApiUrl } from '../catalog/webProxy';
 import { pickPreferredSubtitle } from './subtitlePicker';
 import {
@@ -238,7 +239,7 @@ function waitForFetchableUrl(original: string, signal?: AbortSignal) {
 }
 
 async function resolveViaProxy(original: string, signal?: AbortSignal) {
-  const response = await fetch(webCatalogApiUrl('/api/media-resolve', original), {
+  const response = await authorizedFetch(webCatalogApiUrl('/api/media-resolve', original), {
     method: 'GET',
     signal,
   });
@@ -509,7 +510,7 @@ async function loadHostTracks(
   videoUrl: string,
   signal?: AbortSignal,
 ): Promise<ExtractedSubtitleTrack[]> {
-  const response = await fetch(webCatalogApiUrl('/api/subtitles', videoUrl), {
+  const response = await authorizedFetch(webCatalogApiUrl('/api/subtitles', videoUrl), {
     method: 'GET',
     signal,
   });

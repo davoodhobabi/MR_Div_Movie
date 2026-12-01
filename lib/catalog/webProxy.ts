@@ -1,4 +1,16 @@
 import { Platform } from 'react-native';
+import { withMediaToken } from '../auth/memory';
+
+function versionedApi(path: string): string {
+  if (path.startsWith('/api/v2/')) return path;
+  if (path.startsWith('/api/')) return `/api/v2${path.slice(4)}`;
+  return path;
+}
+
+function mediaPath(pathWithQuery: string): string {
+  const rel = pathWithQuery.startsWith('/') ? pathWithQuery : `/${pathWithQuery}`;
+  return withMediaToken(versionedApi(rel));
+}
 
 export const WEB_DEV_PROXY_PORT = 8787;
 export const WEB_DEV_HOST_PORT = 3000;
@@ -20,7 +32,7 @@ function isIranAppHost(hostname: string) {
 
 /** Same-origin (or local sidecar in Expo web) helper for catalog hosts that lack CORS. */
 export function webCatalogApiUrl(path: string, targetUrl: string): string {
-  const rel = `${path}?url=${encodeURIComponent(targetUrl)}`;
+  const rel = mediaPath(`${path}?url=${encodeURIComponent(targetUrl)}`);
   if (Platform.OS !== 'web') return rel;
   if (
     typeof __DEV__ !== 'undefined' &&
@@ -35,7 +47,7 @@ export function webCatalogApiUrl(path: string, targetUrl: string): string {
 
 /** Catalog JSON. Local host in web dev, same origin on the Iran host, otherwise the stream origin. */
 export function catalogApiUrl(path: string): string {
-  const rel = path.startsWith('/') ? path : `/${path}`;
+  const rel = versionedApi(path.startsWith('/') ? path : `/${path}`);
   if (
     Platform.OS === 'web' &&
     typeof window !== 'undefined' &&
@@ -60,7 +72,7 @@ export function catalogApiUrl(path: string): string {
  * reach image.tmdb.org or Amazon, and a failed direct URL hides the poster.
  */
 export function proxiedImageUrl(pathWithQuery: string): string {
-  const rel = pathWithQuery.startsWith('/') ? pathWithQuery : `/${pathWithQuery}`;
+  const rel = mediaPath(pathWithQuery);
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
     const { protocol, hostname } = window.location;
     if (typeof __DEV__ !== 'undefined' && __DEV__) {
@@ -129,7 +141,7 @@ export function tmdbImageProxyUrl(
  * (or local sidecar in dev) — never a buffered Vercel serverless function.
  */
 export function webMediaStreamUrl(targetUrl: string): string {
-  const rel = `/api/media-stream?url=${encodeURIComponent(targetUrl)}`;
+  const rel = mediaPath(`/api/media-stream?url=${encodeURIComponent(targetUrl)}`);
   if (Platform.OS !== 'web') return rel;
   if (typeof window === 'undefined') return rel;
 
@@ -145,7 +157,7 @@ export function webMediaStreamUrl(targetUrl: string): string {
 
 /** Header probe: last Persian subtitle time, used as the credits mark. */
 export function mediaCreditsUrl(targetUrl: string): string {
-  const rel = `/api/media-credits?url=${encodeURIComponent(targetUrl)}`;
+  const rel = mediaPath(`/api/media-credits?url=${encodeURIComponent(targetUrl)}`);
   if (Platform.OS !== 'web') return `${IRAN_STREAM_ORIGIN}${rel}`;
   if (typeof window === 'undefined') return rel;
 
@@ -161,7 +173,7 @@ export function mediaCreditsUrl(targetUrl: string): string {
 export function webMediaHlsUrl(targetUrl: string, audioIndex = 0): string {
   const audio =
     Number.isFinite(audioIndex) && audioIndex > 0 ? `&audio=${audioIndex}` : '';
-  const rel = `/api/media-hls?url=${encodeURIComponent(targetUrl)}${audio}`;
+  const rel = mediaPath(`/api/media-hls?url=${encodeURIComponent(targetUrl)}${audio}`);
   if (Platform.OS !== 'web') return rel;
   if (typeof window === 'undefined') return rel;
 
@@ -182,5 +194,5 @@ export function webMediaHlsMetaUrl(targetUrl: string): string {
 /** `{ ffmpeg: true }` only when this host can actually run ffmpeg. */
 export function webMediaStreamProbeUrl(): string {
   const sample = webMediaStreamUrl('https://dls6.aparatchi-dlcenter.top/probe.mkv');
-  return sample.replace(/\?url=.*$/, '?probe=1');
+  return sample.replace(/([?&])url=[^&]*/, '$1probe=1');
 }

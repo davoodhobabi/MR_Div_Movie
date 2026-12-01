@@ -2,38 +2,53 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const FAVORITES_KEY = 'dmovie.favorites.v1';
 
-function parseIds(raw: string | null): string[] {
-  if (!raw) return [];
+export type FavoriteStore = {
+  ids: string[];
+  seen: string[];
+};
+
+function cleanIds(values: unknown): string[] {
+  if (!Array.isArray(values)) return [];
+  const ids: string[] = [];
+  const used = new Set<string>();
+  for (const value of values) {
+    if (typeof value !== 'string') continue;
+    const id = value.trim();
+    if (!id || used.has(id)) continue;
+    used.add(id);
+    ids.push(id);
+  }
+  return ids;
+}
+
+function parseStore(raw: string | null): FavoriteStore {
+  if (!raw) return { ids: [], seen: [] };
   try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const ids: string[] = [];
-    const seen = new Set<string>();
-    for (const value of parsed) {
-      if (typeof value !== 'string') continue;
-      const id = value.trim();
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      ids.push(id);
-    }
-    return ids;
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) return { ids: cleanIds(parsed), seen: [] };
+    if (!parsed || typeof parsed !== 'object') return { ids: [], seen: [] };
+    const row = parsed as { ids?: unknown; seen?: unknown };
+    return { ids: cleanIds(row.ids), seen: cleanIds(row.seen) };
   } catch {
-    return [];
+    return { ids: [], seen: [] };
   }
 }
 
-export async function getFavoriteIds(): Promise<string[]> {
+export async function loadFavoriteStore(): Promise<FavoriteStore> {
   try {
-    return parseIds(await AsyncStorage.getItem(FAVORITES_KEY));
+    return parseStore(await AsyncStorage.getItem(FAVORITES_KEY));
   } catch {
-    return [];
+    return { ids: [], seen: [] };
   }
 }
 
-export async function persistFavoriteIds(ids: string[]): Promise<void> {
+export async function persistFavoriteStore(store: FavoriteStore): Promise<void> {
   try {
-    await AsyncStorage.setItem(FAVORITES_KEY, JSON.stringify(ids));
+    await AsyncStorage.setItem(
+      FAVORITES_KEY,
+      JSON.stringify({ ids: cleanIds(store.ids), seen: cleanIds(store.seen) }),
+    );
   } catch {
-    // Ignore persistence failures; caller still has the in-memory value.
+    /* the screen still has the in-memory list */
   }
 }

@@ -10,16 +10,26 @@ import {
 } from 'react';
 import {
   getContinueWatching,
+  isUnfinished,
   persistContinueWatching,
   removeContinueWatching,
   upsertContinueWatching,
   type ContinueWatchingEntry,
 } from '../lib/catalog/continueWatching';
-import { getMeta, loadAllItems, replaceAllItems, setMeta } from '../lib/catalog/db';
 import {
-  getFavoriteIds,
-  persistFavoriteIds,
-} from '../lib/catalog/favorites';
+  addRemoteFavorite,
+  deleteRemoteFavorite,
+  fetchRemoteFavorites,
+  reconcileFavorites,
+} from '../lib/auth/favorites';
+import {
+  deleteRemoteProgress,
+  fetchRemoteProgress,
+  mergeContinue,
+  pushRemoteProgress,
+} from '../lib/auth/progress';
+import { getMeta, loadAllItems, replaceAllItems, setMeta } from '../lib/catalog/db';
+import { loadFavoriteStore, persistFavoriteStore } from '../lib/catalog/favorites';
 import {
   clearTitleCache,
   fetchCatalogIndex,
@@ -76,6 +86,10 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
   );
   const itemsRef = useRef<IndexedCatalogItem[]>([]);
   itemsRef.current = items;
+  const favoriteIdsRef = useRef<string[]>([]);
+  const favoriteSeen = useRef<string[]>([]);
+  const favoriteGen = useRef(0);
+  const favoriteQueue = useRef<Promise<void>>(Promise.resolve());
   const syncToken = useRef(0);
 
   const syncFromServer = useCallback(async () => {
@@ -138,14 +152,58 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+    const generation = favoriteGen.current;
     (async () => {
-      const [ids, watching] = await Promise.all([
-        getFavoriteIds(),
+      const [store, watching] = await Promise.all([
+        loadFavoriteStore(),
         getContinueWatching(),
       ]);
-      if (cancelled) return;
-      setFavoriteIds(ids);
-      setContinueEntries(watching);
+      if (!cancelled && favoriteGen.current === generation) {
+        favoriteIdsRef.current = store.ids;
+        favoriteSeen.current = store.seen;
+        setFavoriteIds(store.ids);
+      }
+      let entries = watching;
+      try {
+        const remote = await fetchRemoteProgress();
+        entries = mergeContinue(watching, remote);
+        await persistContinueWatching(entries);
+        for (const entry of entries) {
+          const local = watching.find((item) => item.imdbId === entry.imdbId);
+          const fromServer = remote.find((item) => item.imdbId === entry.imdbId);
+          if (!fromServer || (local && local.updatedAt > fromServer.updatedAt)) {
+            void pushRemoteProgress(entry);
+          }
+        }
+      } catch {
+        entries = watching;
+      }
+      if (!cancelled) setContinueEntries(entries);
+      favoriteQueue.current = favoriteQueue.current.then(async () => {
+        if (cancelled || favoriteGen.current !== generation) return;
+        const remoteFavorites = await fetchRemoteFavorites();
+        if (cancelled || favoriteGen.current !== generation || !remoteFavorites) return;
+        const plan = reconcileFavorites(
+          favoriteIdsRef.current,
+          favoriteSeen.current,
+          remoteFavorites,
+        );
+        const pushed = new Set<string>();
+        for (const id of plan.push) {
+          if (cancelled || favoriteGen.current !== generation) return;
+          if (await addRemoteFavorite(id)) pushed.add(id);
+        }
+        for (const id of plan.drop) {
+          if (cancelled || favoriteGen.current !== generation) return;
+          await deleteRemoteFavorite(id);
+        }
+        if (cancelled || favoriteGen.current !== generation) return;
+        const seen = plan.ids.filter((id) => !plan.push.includes(id) || pushed.has(id));
+        favoriteIdsRef.current = plan.ids;
+        favoriteSeen.current = seen;
+        setFavoriteIds(plan.ids);
+        await persistFavoriteStore({ ids: plan.ids, seen });
+      });
     })();
     return () => {
       cancelled = true;
@@ -181,13 +239,25 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
 
   const toggleFavorite = useCallback((imdbId: string) => {
     const id = imdbId.trim();
-    if (!id) return;
-    setFavoriteIds((prev) => {
-      const next = prev.includes(id)
-        ? prev.filter((item) => item !== id)
-        : [id, ...prev];
-      void persistFavoriteIds(next);
-      return next;
+    if (!/^tt\d{5,}$/i.test(id)) return;
+    favoriteGen.current += 1;
+    const has = favoriteIdsRef.current.includes(id);
+    const next = (
+      has ? favoriteIdsRef.current.filter((item) => item !== id) : [id, ...favoriteIdsRef.current]
+    ).slice(0, 500);
+    favoriteIdsRef.current = next;
+    setFavoriteIds(next);
+    void persistFavoriteStore({ ids: next, seen: favoriteSeen.current });
+    favoriteQueue.current = favoriteQueue.current.then(async () => {
+      const ok = has ? await deleteRemoteFavorite(id) : await addRemoteFavorite(id);
+      if (!ok) return;
+      const current = favoriteIdsRef.current;
+      if (current.includes(id) === has) return;
+      const seen = new Set(favoriteSeen.current);
+      if (current.includes(id)) seen.add(id);
+      else seen.delete(id);
+      favoriteSeen.current = current.filter((item) => seen.has(item));
+      await persistFavoriteStore({ ids: current, seen: favoriteSeen.current });
     });
   }, []);
 
@@ -219,12 +289,16 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
         ) {
           return prev;
         }
-        const next = upsertContinueWatching(prev, {
-          ...entry,
-          updatedAt: Date.now(),
-        });
+        const stamped = { ...entry, updatedAt: Date.now() };
+        const next = upsertContinueWatching(prev, stamped);
         if (next === prev) return prev;
         void persistContinueWatching(next);
+        if (!isUnfinished(stamped.position, stamped.duration)) {
+          void deleteRemoteProgress(entry.imdbId);
+        } else {
+          const saved = next.find((item) => item.imdbId === entry.imdbId);
+          if (saved) void pushRemoteProgress(saved);
+        }
         return next;
       });
     },
@@ -238,6 +312,7 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
       const next = removeContinueWatching(prev, id);
       if (next === prev) return prev;
       void persistContinueWatching(next);
+      void deleteRemoteProgress(id);
       return next;
     });
   }, []);
