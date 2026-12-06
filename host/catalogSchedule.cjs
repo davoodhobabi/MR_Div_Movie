@@ -7,9 +7,10 @@ const RETRY_MS = 6 * 60 * 60 * 1000;
 const FIRST_DELAY_MS = 3 * 60 * 1000;
 const INTERVAL_MS = Number(process.env.CATALOG_UPDATE_INTERVAL_MS || DAY_MS);
 
+const { catalogDataDir } = require('./catalogDb.cjs');
+
 function dbDir() {
-  if (process.env.CATALOG_DB_PATH) return path.dirname(process.env.CATALOG_DB_PATH);
-  return path.join(__dirname, '..', 'private');
+  return catalogDataDir();
 }
 
 function stampPath() {

@@ -1,5 +1,6 @@
 import { authorizedFetch } from '../auth/http';
 import type { CatalogCredit, CatalogDetails, IndexedCatalogItem } from './types';
+import type { CatalogPage, CatalogPageQuery } from './page.type';
 import { catalogApiUrl, imdbPosterProxyUrl, profileImageProxyUrl } from './webProxy';
 
 export type CatalogVersion = {
@@ -162,4 +163,45 @@ export function fetchCatalogTitle(imdbId: string): Promise<IndexedCatalogItem> {
   return requestPromise.finally(() => {
     titleInflight.delete(imdbId);
   });
+}
+
+function pageSearch(query: CatalogPageQuery): string {
+  const params = new URLSearchParams();
+  if (query.offset) params.set('offset', String(query.offset));
+  if (query.limit) params.set('limit', String(query.limit));
+  if (query.type) params.set('type', query.type);
+  if (query.q?.trim()) params.set('q', query.q.trim());
+  if (query.genres?.length) params.set('genres', query.genres.join(','));
+  if (query.yearFrom != null) params.set('yearFrom', String(query.yearFrom));
+  if (query.yearTo != null) params.set('yearTo', String(query.yearTo));
+  if (query.ratingMin != null) params.set('ratingMin', String(query.ratingMin));
+  if (query.ratingMax != null) params.set('ratingMax', String(query.ratingMax));
+  if (query.sort) params.set('sort', query.sort);
+  if (query.ids) params.set('ids', query.ids.join(','));
+  const text = params.toString();
+  return text ? `?${text}` : '';
+}
+
+export async function fetchCatalogPage(query: CatalogPageQuery = {}): Promise<CatalogPage> {
+  const response = await request(`/api/catalog/page${pageSearch(query)}`);
+  if (!response.ok) throw new Error(`HTTP_${response.status}`);
+  const body = (await response.json()) as { total?: unknown; items?: unknown };
+  const items = Array.isArray(body.items)
+    ? body.items
+        .map((row) => normalizeCatalogItem(row))
+        .filter((item): item is IndexedCatalogItem => item != null)
+    : [];
+  return {
+    total: typeof body.total === 'number' ? body.total : items.length,
+    items,
+  };
+}
+
+export async function fetchCatalogGenres(type: 'movie' | 'series'): Promise<string[]> {
+  const response = await request(`/api/catalog/genres?type=${type}`);
+  if (!response.ok) throw new Error(`HTTP_${response.status}`);
+  const body = (await response.json()) as { genres?: unknown };
+  return Array.isArray(body.genres)
+    ? body.genres.filter((genre): genre is string => typeof genre === 'string' && genre.length > 0)
+    : [];
 }

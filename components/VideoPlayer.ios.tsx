@@ -274,7 +274,7 @@ export function VideoPlayer({
           isNetwork: true,
           autoplay: true,
           mediaOptions: [
-            ':network-caching=3000',
+            ':network-caching=12000',
             ':freetype-rel-fontsize=18',
             ':freetype-bold',
           ],

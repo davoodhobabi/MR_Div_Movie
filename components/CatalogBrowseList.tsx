@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Animated,
   FlatList,
@@ -22,7 +22,7 @@ import { useCatalog } from '../context/CatalogContext';
 import type { IndexedCatalogItem } from '../lib/catalog/types';
 import {
   ratingFilterOptions,
-  useBrowseFilter,
+  useCatalogBrowse,
   useBrowseSheetMotion,
   yearFilterOptions,
 } from './CatalogBrowseList.logical';
@@ -33,7 +33,7 @@ import { Glass } from './Glass';
 import { HomeTitleCard } from './HomeTitleCard';
 import { SearchBar } from './SearchBar';
 
-type BrowseState = ReturnType<typeof useBrowseFilter>;
+import type { CatalogBrowseSource } from './CatalogBrowseList.type';
 
 function FilterMenu({
   label,
@@ -202,7 +202,7 @@ function BrowseFilterControls({
 }
 
 type CatalogBrowseListProps = {
-  items: IndexedCatalogItem[];
+  source: CatalogBrowseSource;
   title: string;
   emptyIcon: keyof typeof Ionicons.glyphMap;
   emptyTitle: string;
@@ -212,7 +212,7 @@ type CatalogBrowseListProps = {
 };
 
 export function CatalogBrowseList({
-  items,
+  source,
   title,
   emptyIcon,
   emptyTitle,
@@ -220,11 +220,10 @@ export function CatalogBrowseList({
   searchable = true,
   showFilters = false,
 }: CatalogBrowseListProps) {
-  const { isFavorite, toggleFavorite, status, refresh } = useCatalog();
+  const { isFavorite, toggleFavorite, refresh } = useCatalog();
   const [query, setQuery] = useState('');
-  const browse = useBrowseFilter(items, query);
+  const browse = useCatalogBrowse(source, query, showFilters);
   const sheetMotion = useBrowseSheetMotion(browse.open);
-  const { visible } = browse;
   const tabBarPad = useFloatingTabBarPadding();
   const { width, gutter, columns, gridGap, isTv, isDesktop } = useLayout();
   const filtersInline = isDesktop || isTv;
@@ -236,21 +235,13 @@ export function CatalogBrowseList({
   );
 
   const pageSize = 20;
-  const [shown, setShown] = useState(pageSize);
-  const paging = useRef(false);
   const [activeKeys, setActiveKeys] = useState<Set<string>>(() => new Set());
-
-  useEffect(() => {
-    setShown(pageSize);
-    paging.current = false;
-    setActiveKeys(new Set());
-  }, [query, browse.filterKey, pageSize, items]);
 
   useEffect(() => {
     if (filtersInline) browse.setOpen(false);
   }, [filtersInline, browse.setOpen]);
 
-  const data = useMemo(() => visible.slice(0, shown), [visible, shown]);
+  const data = browse.items;
   const cardHeight = Math.floor(PixelRatio.roundToNearestPixel(cardWidth * 1.5));
   const rowStride = cardHeight + gridGap;
 
@@ -288,9 +279,9 @@ export function CatalogBrowseList({
     },
   ).current;
 
-  const countLabel = strings.browseCount(visible.length.toLocaleString('fa-IR'));
-  const pending = status === 'loading' && items.length === 0;
-  const failed = status === 'error' && items.length === 0;
+  const countLabel = strings.browseCount(browse.total.toLocaleString('fa-IR'));
+  const pending = browse.pageStatus === 'loading' && browse.items.length === 0;
+  const failed = browse.pageStatus === 'error' && browse.items.length === 0;
   const searching = query.trim().length > 0;
   const filtering = browse.active;
   const emptyLabel = pending
@@ -393,12 +384,7 @@ export function CatalogBrowseList({
         onViewableItemsChanged={onViewableItemsChanged}
         onEndReachedThreshold={0.8}
         onEndReached={() => {
-          if (paging.current || shown >= visible.length) return;
-          paging.current = true;
-          setShown((count) => Math.min(visible.length, count + pageSize));
-        }}
-        onContentSizeChange={() => {
-          paging.current = false;
+          browse.loadMore();
         }}
         renderItem={({ item, index }) => {
           const key = `${item.imdbId}-${item.index}`;
@@ -428,7 +414,10 @@ export function CatalogBrowseList({
             <Text style={styles.emptyTitle}>{emptyLabel}</Text>
             {failed ? (
               <Pressable
-                onPress={() => refresh()}
+                onPress={() => {
+                  refresh();
+                  browse.reload();
+                }}
                 accessibilityRole="button"
                 accessibilityLabel={strings.catalogRetry}
               >

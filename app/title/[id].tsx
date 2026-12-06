@@ -714,9 +714,12 @@ const styles = StyleSheet.create({
   splitWide: {
     flexDirection: 'row',
     alignItems: 'stretch',
+    minHeight: 0,
+    overflow: 'hidden',
   },
   screen: {
     flex: 1,
+    minWidth: 0,
     zIndex: 1,
     backgroundColor: 'transparent',
   },
@@ -738,7 +741,7 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xl,
     maxWidth: 760,
     width: '100%',
-    alignSelf: 'stretch',
+    alignSelf: 'flex-start',
     gap: spacing.md,
   },
   sheetOverPoster: {

@@ -1,38 +1,27 @@
 import { BlurTargetView, BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { memo, useEffect, useRef, useState } from 'react';
-import { PixelRatio, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { strings } from '../constants/strings';
 import { colors, fonts, radii } from '../constants/theme';
 import { usePosterUrl } from '../lib/catalog/poster';
 import { catalogScores } from '../lib/catalog/rating';
-import { isSeriesItem, type CatalogItem } from '../lib/catalog/types';
+import { isSeriesItem } from '../lib/catalog/types';
 import { ltrProps, ltrStyle } from '../lib/rtl';
 import { useIsTv, useTvFocus } from '../lib/tv';
-import { homeTitleGenreTags } from './HomeTitleCard.logical';
+import {
+  homeTitleCardActionLabels,
+  homeTitleCardFrame,
+  homeTitleGenreTags,
+  useHomeTitleCardActions,
+} from './HomeTitleCard.logical';
 import { homeTitleCardStyles } from './HomeTitleCard.style';
+import type { HomeTitleCardProps } from './HomeTitleCard.type';
 import { PosterImage } from './PosterImage';
+import { TvPressable } from './TvPressable';
 
 const POSTER_WIDTH = 140;
-const POSTER_ASPECT = 3 / 2;
 const POSTER_RADIUS = 12;
-
-type HomeTitleCardProps = {
-  item: CatalogItem;
-  onPress: () => void;
-  progress?: number;
-  subtitle?: string;
-  variant?: 'favorite' | 'watching';
-  width?: number;
-  favorited?: boolean;
-  onToggleFavorite?: () => void;
-  onRemoveWatching?: () => void;
-  /** Skip second poster decode and live blur (default on for perf). */
-  lite?: boolean;
-  /** When false, poster network work is deferred until the cell is visible. */
-  active?: boolean;
-  genreTags?: boolean;
-};
 
 function HomeTitleCardInner({
   item,
@@ -57,8 +46,6 @@ function HomeTitleCardInner({
     posterUrl && posterAttempt > 0
       ? `${posterUrl}${posterUrl.includes('?') ? '&' : '?'}r=${posterAttempt}`
       : posterUrl;
-  const frameWidth = PixelRatio.roundToNearestPixel(width);
-  const frameHeight = PixelRatio.roundToNearestPixel(frameWidth * POSTER_ASPECT);
   const persian = item.titleFa?.trim();
   const kind = isSeriesItem(item) ? strings.series : strings.movie;
   const tags = genreTags ? homeTitleGenreTags(item) : [];
@@ -75,14 +62,25 @@ function HomeTitleCardInner({
         })
       : null;
   const watching = variant === 'watching';
+  const isTv = useIsTv();
+  const actions = useHomeTitleCardActions({
+    isTv,
+    watching,
+    onPress,
+    onToggleFavorite,
+    onRemoveWatching,
+  });
+  const { frameWidth, frameHeight } = homeTitleCardFrame(width, isTv && watching);
+  const actionLabels =
+    actions.open && actions.mode
+      ? homeTitleCardActionLabels(actions.mode, favorited)
+      : null;
   const percent =
     typeof progress === 'number'
       ? Math.round(Math.max(0, Math.min(1, progress)) * 100)
       : null;
-  const isTv = useIsTv();
-  // Dual poster decode + live blur per card melts Android / TV GPUs.
   const useLite = lite || isTv;
-  const tvFocus = useTvFocus();
+  const tvFocus = useTvFocus({ enabled: !actions.open });
 
   useEffect(() => {
     setPosterFailed(false);
@@ -98,24 +96,25 @@ function HomeTitleCardInner({
   };
 
   const mark = watching ? (
-    <Pressable
-      onPress={onRemoveWatching}
-      hitSlop={10}
-      disabled={!onRemoveWatching}
-      focusable={!isTv}
-      style={[styles.mark, styles.markWatch, styles.markFloat]}
-      accessibilityRole="button"
-      accessibilityLabel={strings.removeFromNowPlayingA11y}
-    >
-      <Ionicons name="close" size={14} color={colors.gold} />
-    </Pressable>
+    isTv ? null : (
+      <Pressable
+        onPress={onRemoveWatching}
+        hitSlop={10}
+        disabled={!onRemoveWatching}
+        style={[styles.mark, styles.markWatch, homeTitleCardStyles.markEdge]}
+        accessibilityRole="button"
+        accessibilityLabel={strings.removeFromNowPlayingA11y}
+      >
+        <Ionicons name="close" size={14} color={colors.gold} />
+      </Pressable>
+    )
   ) : (
     <Pressable
       onPress={onToggleFavorite}
       hitSlop={10}
       disabled={!onToggleFavorite}
       focusable={!isTv}
-      style={[styles.mark, styles.markFav, styles.markFloat]}
+      style={[styles.mark, styles.markFav, homeTitleCardStyles.markEdge]}
       accessibilityRole={onToggleFavorite ? 'button' : undefined}
     >
       <Ionicons
@@ -165,8 +164,9 @@ function HomeTitleCardInner({
   return (
     <View style={{ width: frameWidth, height: frameHeight }}>
       <Pressable
-        onPress={onPress}
-        {...tvFocus.props}
+        onPress={actions.onCardPress}
+        {...(actions.open ? { focusable: false as const } : tvFocus.props)}
+        hasTVPreferredFocus={actions.cardPreferred}
         style={({ pressed }) => [styles.frame, styles.fill, pressed && styles.pressed]}
         accessibilityRole="button"
       >
@@ -183,7 +183,7 @@ function HomeTitleCardInner({
         <View style={styles.overlay} pointerEvents="box-none">
           <View style={styles.badges} pointerEvents="box-none">
             <View style={styles.markSpacer} />
-            {genreTags ? (
+            {genreTags && tags.length > 0 ? (
               <View style={homeTitleCardStyles.genreTags}>
                 {tags.map((tag) =>
                   useLite ? (
@@ -320,6 +320,31 @@ function HomeTitleCardInner({
         <View pointerEvents="none" style={styles.tvFocusRing} />
       ) : null}
       {mark}
+      {actionLabels ? (
+        <View style={homeTitleCardStyles.actions}>
+          <TvPressable
+            hasTVPreferredFocus
+            onPress={actions.onPrimary}
+            onFocus={actions.onActionFocus}
+            onBlur={actions.onActionBlur}
+            style={homeTitleCardStyles.actionButton}
+            accessibilityRole="button"
+            accessibilityLabel={actionLabels.primary}
+          >
+            <Text style={homeTitleCardStyles.actionLabel}>{actionLabels.primary}</Text>
+          </TvPressable>
+          <TvPressable
+            onPress={actions.onSecondary}
+            onFocus={actions.onActionFocus}
+            onBlur={actions.onActionBlur}
+            style={[homeTitleCardStyles.actionButton, homeTitleCardStyles.actionButtonAlt]}
+            accessibilityRole="button"
+            accessibilityLabel={actionLabels.secondary}
+          >
+            <Text style={homeTitleCardStyles.actionLabel}>{actionLabels.secondary}</Text>
+          </TvPressable>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -378,12 +403,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  markFloat: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    zIndex: 2,
   },
   markSpacer: {
     width: 24,

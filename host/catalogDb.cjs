@@ -1,135 +1,108 @@
-/**
- * Shared SQLite catalog. Writer: update-catalog.cjs. Reader: catalogApi.cjs.
- * node:sqlite needs Node 22+.
- */
-
 const fs = require('fs');
 const path = require('path');
+const { openMysql } = require('./mysqlDb.cjs');
 
 const IMAGE_BASE = 'https://image.tmdb.org/t/p/';
 
-function silenceSqliteWarning() {
-  if (process.__dmovieSqliteWarningPatched) return;
-  process.__dmovieSqliteWarningPatched = true;
-  const emit = process.emitWarning;
-  process.emitWarning = function patched(warning, type, code, ctor) {
-    const name = typeof warning === 'string' ? type : warning && warning.name;
-    const message =
-      typeof warning === 'string' ? warning : (warning && warning.message) || '';
-    if (name === 'ExperimentalWarning' && String(message).includes('SQLite')) {
-      return;
-    }
-    return emit.call(process, warning, type, code, ctor);
-  };
-}
-
-function loadSqlite() {
-  silenceSqliteWarning();
-  return require('node:sqlite');
-}
-
-function catalogDbPath() {
-  if (process.env.CATALOG_DB_PATH) {
-    return path.resolve(process.env.CATALOG_DB_PATH);
+function catalogDataDir() {
+  const configured = process.env.CATALOG_DB_PATH;
+  if (configured) {
+    const resolved = path.resolve(configured);
+    return resolved.endsWith('.sqlite') ? path.dirname(resolved) : resolved;
   }
-  return path.resolve(__dirname, '..', 'private', 'catalog.sqlite');
+  return path.resolve(__dirname, '..', 'private');
 }
 
 function catalogLockPath() {
-  return `${catalogDbPath()}.lock`;
+  return path.join(catalogDataDir(), 'catalog.lock');
 }
 
 const SCHEMA = `
-  PRAGMA journal_mode = WAL;
-  PRAGMA busy_timeout = 5000;
   CREATE TABLE IF NOT EXISTS items (
-    imdb_id TEXT PRIMARY KEY NOT NULL,
-    type TEXT NOT NULL,
-    title TEXT NOT NULL,
-    title_fa TEXT,
-    year INTEGER,
-    imdb_rating REAL,
-    imdb_votes INTEGER,
+    imdb_id VARCHAR(16) PRIMARY KEY NOT NULL,
+    type VARCHAR(32) NOT NULL,
+    title VARCHAR(512) NOT NULL,
+    title_fa VARCHAR(512),
+    year INT,
+    imdb_rating DOUBLE,
+    imdb_votes BIGINT,
     search_key TEXT NOT NULL,
-    sources_json TEXT NOT NULL,
-    sort_index INTEGER NOT NULL,
-    fresh_at TEXT,
-    fresh_season INTEGER,
-    added_at TEXT,
-    updated_at TEXT
+    sources_json LONGTEXT NOT NULL,
+    sort_index INT NOT NULL,
+    fresh_at VARCHAR(40),
+    fresh_season INT,
+    added_at VARCHAR(40),
+    updated_at VARCHAR(40)
   );
   CREATE TABLE IF NOT EXISTS title_meta (
-    imdb_id TEXT PRIMARY KEY NOT NULL,
-    tmdb_id INTEGER,
-    media_type TEXT,
-    overview_fa TEXT,
-    overview_en TEXT,
-    runtime INTEGER,
-    genres_json TEXT,
-    director_json TEXT,
-    cast_json TEXT,
-    poster_path TEXT,
-    backdrop_path TEXT,
-    fetched_at INTEGER,
-    status TEXT NOT NULL,
-    released_on TEXT,
-    latest_season INTEGER
+    imdb_id VARCHAR(16) PRIMARY KEY NOT NULL,
+    tmdb_id INT,
+    media_type VARCHAR(32),
+    overview_fa LONGTEXT,
+    overview_en LONGTEXT,
+    runtime INT,
+    genres_json LONGTEXT,
+    director_json LONGTEXT,
+    cast_json LONGTEXT,
+    poster_path VARCHAR(512),
+    backdrop_path VARCHAR(512),
+    fetched_at BIGINT,
+    status VARCHAR(32) NOT NULL,
+    released_on VARCHAR(40),
+    latest_season INT,
+    original_language VARCHAR(16)
   );
   CREATE TABLE IF NOT EXISTS catalog_state (
-    key TEXT PRIMARY KEY NOT NULL,
-    value TEXT NOT NULL
+    \`key\` VARCHAR(64) PRIMARY KEY NOT NULL,
+    value LONGTEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS items_sort ON items(sort_index);
   CREATE TABLE IF NOT EXISTS folder_episodes (
-    folder_url TEXT PRIMARY KEY NOT NULL,
-    episodes_json TEXT NOT NULL,
-    episode_count INTEGER NOT NULL,
-    fetched_at INTEGER NOT NULL,
-    status TEXT NOT NULL
+    folder_url VARCHAR(768) PRIMARY KEY NOT NULL,
+    episodes_json LONGTEXT NOT NULL,
+    episode_count INT NOT NULL,
+    fetched_at BIGINT NOT NULL,
+    status VARCHAR(32) NOT NULL
   );
   CREATE TABLE IF NOT EXISTS people (
-    name TEXT PRIMARY KEY NOT NULL,
-    tmdb_id INTEGER,
-    profile_path TEXT,
-    biography TEXT,
-    fetched_at INTEGER
+    name VARCHAR(512) PRIMARY KEY NOT NULL,
+    tmdb_id INT,
+    profile_path VARCHAR(512),
+    biography LONGTEXT,
+    fetched_at BIGINT
   );
 `;
 
-function openCatalogDb({ readOnly = false } = {}) {
-  const { DatabaseSync } = loadSqlite();
-  const file = catalogDbPath();
-  if (readOnly) {
-    if (!fs.existsSync(file)) return null;
-    return new DatabaseSync(file, { readOnly: true, timeout: 5000 });
-  }
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const db = new DatabaseSync(file, { timeout: 5000 });
+let catalog;
+
+function openCatalogDb() {
+  if (catalog) return catalog;
+  const db = openMysql();
   db.exec(SCHEMA);
   const columns = db.prepare('PRAGMA table_info(title_meta)').all();
-  const names = new Set(columns.map((column) => column.name));
+  const names = new Set(columns.map((column) => String(column.name).toLowerCase()));
   if (!names.has('released_on')) {
-    db.exec('ALTER TABLE title_meta ADD COLUMN released_on TEXT');
+    db.exec('ALTER TABLE title_meta ADD COLUMN released_on VARCHAR(40)');
   }
   if (!names.has('latest_season')) {
-    db.exec('ALTER TABLE title_meta ADD COLUMN latest_season INTEGER');
+    db.exec('ALTER TABLE title_meta ADD COLUMN latest_season INT');
   }
   if (!names.has('original_language')) {
-    db.exec('ALTER TABLE title_meta ADD COLUMN original_language TEXT');
+    db.exec('ALTER TABLE title_meta ADD COLUMN original_language VARCHAR(16)');
   }
   const itemColumns = db.prepare('PRAGMA table_info(items)').all();
-  const itemNames = new Set(itemColumns.map((column) => column.name));
+  const itemNames = new Set(itemColumns.map((column) => String(column.name).toLowerCase()));
   if (!itemNames.has('fresh_at')) {
-    db.exec('ALTER TABLE items ADD COLUMN fresh_at TEXT');
+    db.exec('ALTER TABLE items ADD COLUMN fresh_at VARCHAR(40)');
   }
   if (!itemNames.has('fresh_season')) {
-    db.exec('ALTER TABLE items ADD COLUMN fresh_season INTEGER');
+    db.exec('ALTER TABLE items ADD COLUMN fresh_season INT');
   }
   if (!itemNames.has('added_at')) {
-    db.exec('ALTER TABLE items ADD COLUMN added_at TEXT');
+    db.exec('ALTER TABLE items ADD COLUMN added_at VARCHAR(40)');
   }
   if (!itemNames.has('updated_at')) {
-    db.exec('ALTER TABLE items ADD COLUMN updated_at TEXT');
+    db.exec('ALTER TABLE items ADD COLUMN updated_at VARCHAR(40)');
   }
   const unstamped = db
     .prepare(
@@ -145,17 +118,18 @@ function openCatalogDb({ readOnly = false } = {}) {
        WHERE added_at IS NULL OR updated_at IS NULL`,
     ).run(stampedAt, stampedAt);
   }
-  return db;
+  catalog = db;
+  return catalog;
 }
 
 function getState(db, key) {
-  const row = db.prepare('SELECT value FROM catalog_state WHERE key = ?').get(key);
+  const row = db.prepare('SELECT value FROM catalog_state WHERE `key` = ?').get(key);
   return row ? row.value : null;
 }
 
 function setState(db, key, value) {
   db.prepare(
-    'INSERT INTO catalog_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    'INSERT INTO catalog_state (`key`, value) VALUES (?, ?) ON CONFLICT(`key`) DO UPDATE SET value = excluded.value',
   ).run(key, value);
 }
 
@@ -245,7 +219,7 @@ function acquireCatalogLock() {
 
 module.exports = {
   IMAGE_BASE,
-  catalogDbPath,
+  catalogDataDir,
   openCatalogDb,
   getState,
   setState,

@@ -6,7 +6,7 @@ import {
   type AudioTrack,
   type SubtitleTrack,
 } from 'expo-video';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
@@ -45,7 +45,6 @@ function lockForOrientation(
       return ScreenOrientation.OrientationLock.PORTRAIT_UP;
   }
 }
-import { attachWebHls } from '../lib/player/attachWebHls';
 import { fetchCreditsAt } from '../lib/player/creditsCue';
 import {
   pickPreferredSubtitle,
@@ -57,6 +56,7 @@ import {
   readWebSubtitles,
   selectWebSubtitle,
 } from '../lib/player/webSubtitleTracks';
+import { seekWebHls } from '../lib/player/attachWebHls';
 import {
   canNativeIosFullscreen,
   enterNativeIosFullscreen,
@@ -65,6 +65,7 @@ import {
   videoElementIn,
 } from './VideoPlayer.logical';
 import { WebPlayerControls } from './WebPlayerControls';
+import { WebHlsVideo, webHlsPlayerSource } from './WebHlsVideo';
 
 const useCustomControls = Platform.OS === 'web' || Platform.OS === 'android';
 
@@ -122,9 +123,16 @@ export function VideoPlayer({
   const [clock, setClock] = useState({ currentTime: 0, duration: 0 });
   const [subtitles, setSubtitles] = useState<{ id: string; label: string }[]>([]);
   const [subtitleId, setSubtitleId] = useState<string | null>(null);
-  const sourceUrl = webHls
+  const [hlsAttachKey, setHlsAttachKey] = useState(0);
+  const hlsStreamUrl = webHls
     ? webMediaHlsUrl(originalUrl, audioIndex)
     : originalUrl;
+  const expoPlayerSource = useMemo(() => {
+    if (webHls && Platform.OS === 'web') {
+      return webHlsPlayerSource(originalUrl);
+    }
+    return hlsStreamUrl;
+  }, [originalUrl, webHls, hlsStreamUrl]);
   const labeledAudioTracks = useMemo(
     () =>
       webHls
@@ -166,9 +174,18 @@ export function VideoPlayer({
     };
   }, [originalUrl, wantsCredits]);
 
-  const player = useVideoPlayer(sourceUrl, (instance) => {
+  const player = useVideoPlayer(expoPlayerSource, (instance) => {
     instance.loop = false;
-    instance.play();
+    if (Platform.OS === 'android') {
+      instance.bufferOptions = {
+        preferredForwardBufferDuration: 30,
+        minBufferForPlayback: 4,
+        prioritizeTimeOverSizeThreshold: true,
+      };
+    }
+    if (!(Platform.OS === 'web' && webHls)) {
+      instance.play();
+    }
   });
   const lastProgressRef = useRef({ currentTime: 0, duration: 0 });
 
@@ -192,17 +209,24 @@ export function VideoPlayer({
     setError(null);
   }, [uri, onFullscreenChange]);
 
-  const hookedSourceRef = useRef(sourceUrl);
+  const hookedSourceRef = useRef(hlsStreamUrl);
   useEffect(() => {
-    if (hookedSourceRef.current === sourceUrl) return;
-    hookedSourceRef.current = sourceUrl;
+    if (hookedSourceRef.current === hlsStreamUrl) return;
+    hookedSourceRef.current = hlsStreamUrl;
+    if (webHls && Platform.OS === 'web') {
+      setError(null);
+      return;
+    }
     try {
-      player.replace(sourceUrl);
+      if (Platform.OS === 'android') {
+        player.subtitleTrack = null;
+      }
+      player.replace(hlsStreamUrl);
       player.play();
     } catch {
       // Playback can still start from the source passed to useVideoPlayer.
     }
-  }, [player, sourceUrl]);
+  }, [player, hlsStreamUrl, webHls]);
 
   useEffect(() => {
     if (!webHls) return;
@@ -218,26 +242,6 @@ export function VideoPlayer({
       cancelled = true;
     };
   }, [originalUrl, webHls]);
-
-  useEffect(() => {
-    if (!webHls || Platform.OS !== 'web') return;
-    let dispose = () => {};
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      const node = boxRef.current as unknown as { querySelector?: (selector: string) => HTMLVideoElement | null };
-      const video = node?.querySelector?.('video');
-      if (!video || cancelled) return;
-      void attachWebHls(video, sourceUrl, pendingSeekRef.current).then((stop) => {
-        if (cancelled) stop();
-        else dispose = stop;
-      });
-    }, 40);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-      dispose();
-    };
-  }, [sourceUrl, webHls]);
 
   // Safari never reaches canplay on a raw MKV, so expo-video stays "loading".
   // Clear our overlay from the real <video> element as soon as HLS actually plays.
@@ -268,11 +272,11 @@ export function VideoPlayer({
         video.removeEventListener('playing', markStarted);
       });
     };
-  }, [sourceUrl]);
+  }, [hlsStreamUrl]);
 
   // setup() often runs before <video> mounts, so play() is a no-op; retry after mount.
   useEffect(() => {
-    if (Platform.OS !== 'web') return;
+    if (Platform.OS !== 'web' || webHls) return;
     const timer = setTimeout(() => {
       try {
         player.play();
@@ -281,7 +285,7 @@ export function VideoPlayer({
       }
     }, 0);
     return () => clearTimeout(timer);
-  }, [player]);
+  }, [player, webHls]);
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -335,7 +339,7 @@ export function VideoPlayer({
     } catch {
       // The element may not be mounted yet.
     }
-  }, [player, rate, volume, muted, sourceUrl]);
+  }, [player, rate, volume, muted, hlsStreamUrl]);
 
   useEffect(() => {
     if (!useCustomControls) return;
@@ -376,7 +380,7 @@ export function VideoPlayer({
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, [player, sourceUrl]);
+  }, [player, hlsStreamUrl]);
 
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
@@ -418,6 +422,26 @@ export function VideoPlayer({
     player.subtitleTrack = track;
     selectedRef.current = true;
   };
+
+  const onWebHlsReady = useCallback(() => {
+    pendingSeekRef.current = 0;
+    startedRef.current = true;
+    setLoading(false);
+    setError(null);
+    if (!didSeekRef.current && initialTime > 1) {
+      try {
+        player.currentTime = initialTime;
+      } catch {
+        // attachWebHls may seek after metadata.
+      }
+      didSeekRef.current = true;
+    }
+  }, [initialTime, player]);
+
+  const onWebHlsFatal = useCallback(() => {
+    setLoading(false);
+    setError(strings.playbackWebRemuxFailed);
+  }, []);
 
   const syncSubtitleOptions = (tracks: SubtitleTrack[] | undefined) => {
     if (Platform.OS === 'web') return;
@@ -537,14 +561,13 @@ export function VideoPlayer({
       return;
     }
     if (status === 'error') {
+      if (Platform.OS === 'web' && webHls) {
+        return;
+      }
       setLoading(false);
       const message = playerError?.message || strings.playbackFailed;
       setError(
-        webHls
-          ? strings.playbackWebRemuxFailed
-          : isCodecError(message)
-            ? strings.playbackCodecUnsupported
-            : message,
+        isCodecError(message) ? strings.playbackCodecUnsupported : message,
       );
     }
   });
@@ -705,6 +728,8 @@ export function VideoPlayer({
       } catch {
         pendingSeekRef.current = 0;
       }
+      startedRef.current = false;
+      setError(null);
       setLoading(true);
       setAudioIndex(track.index);
       return;
@@ -712,8 +737,19 @@ export function VideoPlayer({
     const track = nativeAudioTracks[position];
     if (!track) return;
     try {
+      const kept = player.subtitleTrack;
+      player.subtitleTrack = null;
       player.audioTrack = track;
       setAudioIndex(position);
+      if (kept) {
+        requestAnimationFrame(() => {
+          try {
+            player.subtitleTrack = kept;
+          } catch {
+            // The player may have moved on to another title.
+          }
+        });
+      }
     } catch {
       // Ignore until tracks are ready.
     }
@@ -733,28 +769,41 @@ export function VideoPlayer({
           barStyle="light-content"
         />
       ) : null}
-      <VideoView
-        ref={viewRef}
-        style={styles.video}
-        player={player}
-        nativeControls={!useCustomControls}
-        playsInline
-        fullscreenOptions={{ enable: !isAndroidTv(), orientation: 'landscape' }}
-        allowsPictureInPicture={false}
-        contentFit="contain"
-        surfaceType="textureView"
-        useExoShutter
-        subtitleLift={subtitleLift}
-        onFullscreenEnter={() => {
-          setFullscreen(true);
-          onFullscreenChange?.(true);
-        }}
-        onFullscreenExit={() => {
-          setFullscreen(false);
-          onFullscreenChange?.(false);
-          restoreOrientation();
-        }}
-      />
+      {webHls && Platform.OS === 'web' ? (
+        <WebHlsVideo
+          player={player}
+          streamUrl={hlsStreamUrl}
+          attachKey={hlsAttachKey}
+          pendingSeekRef={pendingSeekRef}
+          onReady={onWebHlsReady}
+          onFatal={onWebHlsFatal}
+          style={styles.video}
+          contentFit="contain"
+        />
+      ) : (
+        <VideoView
+          ref={viewRef}
+          style={styles.video}
+          player={player}
+          nativeControls={!useCustomControls}
+          playsInline
+          fullscreenOptions={{ enable: !isAndroidTv(), orientation: 'landscape' }}
+          allowsPictureInPicture={false}
+          contentFit="contain"
+          surfaceType="textureView"
+          useExoShutter
+          subtitleLift={subtitleLift}
+          onFullscreenEnter={() => {
+            setFullscreen(true);
+            onFullscreenChange?.(true);
+          }}
+          onFullscreenExit={() => {
+            setFullscreen(false);
+            onFullscreenChange?.(false);
+            restoreOrientation();
+          }}
+        />
+      )}
       {loading && !error ? (
         <View style={styles.overlay} pointerEvents="none">
           <ActivityIndicator color={colors.accent} />
@@ -797,7 +846,13 @@ export function VideoPlayer({
           }
           onSeek={(time) => {
             try {
-              player.currentTime = time;
+              if (webHls && Platform.OS === 'web') {
+                const video = videoElementIn(boxRef.current);
+                if (video) seekWebHls(video, time);
+                else player.currentTime = time;
+              } else {
+                player.currentTime = time;
+              }
               setClock((prev) => ({ ...prev, currentTime: time }));
             } catch {
               // Seek can fail before metadata arrives.
@@ -808,23 +863,31 @@ export function VideoPlayer({
           nextEpisodeLabel={nextEpisodeLabel}
           creditsAt={creditsAt}
           onSeekBy={(delta) => {
+            const capDuration =
+              Number.isFinite(clock.duration) && clock.duration > 0
+                ? clock.duration
+                : Number.POSITIVE_INFINITY;
+            const next = Math.min(
+              capDuration,
+              Math.max(0, (clock.currentTime || 0) + delta),
+            );
             try {
-              player.seekBy(delta);
-              setClock((prev) => {
-                const cap =
-                  Number.isFinite(prev.duration) && prev.duration > 0
-                    ? prev.duration
-                    : Number.POSITIVE_INFINITY;
-                return {
-                  ...prev,
-                  currentTime: Math.min(cap, Math.max(0, prev.currentTime + delta)),
-                };
-              });
+              if (webHls && Platform.OS === 'web') {
+                const video = videoElementIn(boxRef.current);
+                if (video) seekWebHls(video, next);
+                else player.currentTime = next;
+              } else {
+                player.seekBy(delta);
+              }
+              setClock((prev) => ({ ...prev, currentTime: next }));
             } catch {
-              // Fall back to an absolute seek from the last known clock.
               try {
-                const next = Math.max(0, (player.currentTime || 0) + delta);
-                player.currentTime = next;
+                if (webHls && Platform.OS === 'web') {
+                  const video = videoElementIn(boxRef.current);
+                  if (video) seekWebHls(video, next);
+                } else {
+                  player.currentTime = next;
+                }
                 setClock((prev) => ({ ...prev, currentTime: next }));
               } catch {
                 // Seek can fail before metadata arrives.
@@ -840,14 +903,16 @@ export function VideoPlayer({
             onPress={() => {
               setError(null);
               setLoading(true);
+              if (webHls && Platform.OS === 'web') {
+                setHlsAttachKey((value) => value + 1);
+                return;
+              }
               try {
-                player.replace(sourceUrl);
+                player.replace(hlsStreamUrl);
                 player.play();
               } catch {
                 setLoading(false);
-                setError(
-                  webHls ? strings.playbackWebRemuxFailed : strings.playbackFailed,
-                );
+                setError(strings.playbackFailed);
               }
             }}
             style={({ pressed }) => [

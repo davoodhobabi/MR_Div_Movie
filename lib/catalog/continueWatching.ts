@@ -90,21 +90,11 @@ export function coerceContinueEntries(value: unknown): ContinueWatchingEntry[] {
   }
 }
 
-export async function getContinueWatching(): Promise<ContinueWatchingEntry[]> {
+export async function forgetStoredContinue(): Promise<void> {
   try {
-    return parseEntries(await AsyncStorage.getItem(CONTINUE_KEY));
+    await AsyncStorage.removeItem(CONTINUE_KEY);
   } catch {
-    return [];
-  }
-}
-
-export async function persistContinueWatching(
-  entries: ContinueWatchingEntry[],
-): Promise<void> {
-  try {
-    await AsyncStorage.setItem(CONTINUE_KEY, JSON.stringify(entries));
-  } catch {
-    // Ignore persistence failures; caller still has the in-memory value.
+    return;
   }
 }
 

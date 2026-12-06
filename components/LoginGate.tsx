@@ -24,67 +24,68 @@ export function LoginGate() {
   const insets = useSafeAreaInsets();
   const form = (
     <View style={styles.card}>
-      <Text style={styles.title}>{strings.loginTitle}</Text>
-      {gate.phase === 'phone' ? (
+      <Text style={styles.title}>
+        {gate.mode === 'register' ? strings.loginRegisterTitle : strings.loginTitle}
+      </Text>
+      <Text style={styles.label}>{strings.loginEmailLabel}</Text>
+      <TextInput
+        value={gate.email}
+        onChangeText={gate.setEmail}
+        keyboardType="email-address"
+        autoCapitalize="none"
+        autoCorrect={false}
+        placeholder={strings.loginEmailPlaceholder}
+        placeholderTextColor={colors.textDim}
+        style={styles.input}
+        editable={!gate.sending}
+      />
+      <Text style={styles.label}>{strings.loginPasswordLabel}</Text>
+      <TextInput
+        value={gate.password}
+        onChangeText={gate.setPassword}
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        placeholder={strings.loginPasswordPlaceholder}
+        placeholderTextColor={colors.textDim}
+        style={styles.input}
+        editable={!gate.sending}
+      />
+      {gate.mode === 'register' ? (
         <>
-          <Text style={styles.label}>{strings.loginPhoneLabel}</Text>
+          <Text style={styles.label}>{strings.loginConfirmLabel}</Text>
           <TextInput
-            value={gate.phone}
-            onChangeText={gate.setPhone}
-            keyboardType="phone-pad"
-            placeholder={strings.loginPhonePlaceholder}
+            value={gate.confirm}
+            onChangeText={gate.setConfirm}
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder={strings.loginConfirmPlaceholder}
             placeholderTextColor={colors.textDim}
             style={styles.input}
-            maxLength={14}
             editable={!gate.sending}
           />
-          <TvPressable
-            onPress={gate.sendCode}
-            disabled={gate.sending}
-            accessibilityRole="button"
-            style={[styles.button, gate.sending && styles.buttonDisabled]}
-          >
-            <Text style={styles.buttonText}>{strings.loginSendCode}</Text>
-          </TvPressable>
         </>
-      ) : (
-        <>
-          <Text style={styles.label}>{strings.loginCodeLabel}</Text>
-          <TextInput
-            value={gate.code}
-            onChangeText={gate.setCode}
-            keyboardType="number-pad"
-            placeholder={strings.loginCodePlaceholder}
-            placeholderTextColor={colors.textDim}
-            style={styles.input}
-            maxLength={5}
-            editable={!gate.sending}
-          />
-          <TvPressable
-            onPress={gate.verifyCode}
-            disabled={gate.sending}
-            accessibilityRole="button"
-            style={[styles.button, gate.sending && styles.buttonDisabled]}
-          >
-            <Text style={styles.buttonText}>{strings.loginVerify}</Text>
-          </TvPressable>
-          <TvPressable
-            onPress={gate.resendIn > 0 ? undefined : gate.sendCode}
-            disabled={gate.sending || gate.resendIn > 0}
-            accessibilityRole="button"
-            style={styles.ghost}
-          >
-            <Text style={styles.ghostText}>
-              {gate.resendIn > 0
-                ? `${strings.loginResend} ${gate.resendIn}`
-                : strings.loginResend}
-            </Text>
-          </TvPressable>
-          <TvPressable onPress={gate.changePhone} accessibilityRole="button" style={styles.ghost}>
-            <Text style={styles.ghostText}>{strings.loginChangePhone}</Text>
-          </TvPressable>
-        </>
-      )}
+      ) : null}
+      <TvPressable
+        onPress={gate.submit}
+        disabled={gate.sending}
+        accessibilityRole="button"
+        style={[styles.button, gate.sending && styles.buttonDisabled]}
+      >
+        <Text style={styles.buttonText}>
+          {gate.mode === 'register' ? strings.loginRegisterSubmit : strings.loginSubmit}
+        </Text>
+      </TvPressable>
+      <TvPressable
+        onPress={gate.mode === 'register' ? gate.showLogin : gate.showRegister}
+        accessibilityRole="button"
+        style={styles.ghost}
+      >
+        <Text style={styles.ghostText}>
+          {gate.mode === 'register' ? strings.loginHaveAccount : strings.loginNeedAccount}
+        </Text>
+      </TvPressable>
       {gate.error ? <Text style={styles.error}>{gate.error}</Text> : null}
       {gate.split ? null : (
         <TvPressable onPress={gate.openEasy} accessibilityRole="button" style={styles.easy}>

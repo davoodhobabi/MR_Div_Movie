@@ -47,7 +47,6 @@
     "catalog:update": "node host/update-catalog.cjs",
     "catalog:persian": "node host/update-catalog.cjs --persian-only",
     "catalog:remote": "node scripts/remote-catalog.cjs update",
-    "catalog:remote:upload-db": "node scripts/remote-catalog.cjs upload-db",
     "catalog:remote:restart": "node scripts/remote-catalog.cjs restart",
     "catalog:remote:version": "node scripts/remote-catalog.cjs version",
     "setup:ssh": "node scripts/setup-ssh-once.cjs",

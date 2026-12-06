@@ -3,7 +3,6 @@
   "port": 22,
   "user": "uiraukiw",
   "appDir": "/home/uiraukiw/movie.mr-div.ir",
-  "catalogDbPath": "/home/uiraukiw/private/catalog.sqlite",
   "node": "node",
   "restartAfterUpdate": true
 }

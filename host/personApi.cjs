@@ -5,7 +5,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { catalogDbPath, openCatalogDb } = require('./catalogDb.cjs');
+const { catalogDataDir, openCatalogDb } = require('./catalogDb.cjs');
 
 function imdbPosterRel(imdbId) {
   const id = String(imdbId || '').trim();
@@ -26,22 +26,25 @@ const DIRECTED_SQL = `
   SELECT i.imdb_id AS imdbId, i.title AS title, i.title_fa AS titleFa,
          i.year AS year, i.type AS type, i.imdb_rating AS imdbRating,
          m.poster_path AS posterPath,
-         json_extract(m.director_json, '$.profilePath') AS profilePath
+         JSON_UNQUOTE(JSON_EXTRACT(m.director_json, '$.profilePath')) AS profilePath
   FROM title_meta m
   JOIN items i ON i.imdb_id = m.imdb_id
-  WHERE json_extract(m.director_json, '$.name') = ?
+  WHERE JSON_UNQUOTE(JSON_EXTRACT(m.director_json, '$.name')) = ?
 `;
 
 const ACTED_SQL = `
   SELECT i.imdb_id AS imdbId, i.title AS title, i.title_fa AS titleFa,
          i.year AS year, i.type AS type, i.imdb_rating AS imdbRating,
          m.poster_path AS posterPath,
-         json_extract(c.value, '$.character') AS character,
-         json_extract(c.value, '$.profilePath') AS profilePath
+         JSON_UNQUOTE(JSON_EXTRACT(c.value, '$.character')) AS character,
+         JSON_UNQUOTE(JSON_EXTRACT(c.value, '$.profilePath')) AS profilePath
   FROM title_meta m
   JOIN items i ON i.imdb_id = m.imdb_id
-  JOIN json_each(m.cast_json) AS c
-  WHERE json_extract(c.value, '$.name') = ?
+  JOIN JSON_TABLE(
+    IF(JSON_VALID(m.cast_json), m.cast_json, '[]'),
+    '$[*]' COLUMNS (value JSON PATH '$')
+  ) AS c
+  WHERE JSON_UNQUOTE(JSON_EXTRACT(c.value, '$.name')) = ?
 `;
 
 let writer;
@@ -55,7 +58,7 @@ function readTmdbKey() {
   const fromEnv = (process.env.TMDB_API_KEY || '').trim();
   if (fromEnv) return fromEnv;
   try {
-    const file = path.join(path.dirname(catalogDbPath()), 'tmdb.key');
+    const file = path.join(catalogDataDir(), 'tmdb.key');
     const raw = fs.readFileSync(file, 'utf8');
     const line =
       raw

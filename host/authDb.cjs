@@ -8,25 +8,7 @@ const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const LOCK_MS = 15 * 60 * 1000;
 const MAX_OTP_FAILURES = 5;
 
-function silenceSqliteWarning() {
-  if (process.__dmovieSqliteWarningPatched) return;
-  process.__dmovieSqliteWarningPatched = true;
-  const emit = process.emitWarning;
-  process.emitWarning = function patched(warning, type, code, ctor) {
-    const name = typeof warning === 'string' ? type : warning && warning.name;
-    const message =
-      typeof warning === 'string' ? warning : (warning && warning.message) || '';
-    if (name === 'ExperimentalWarning' && String(message).includes('SQLite')) {
-      return;
-    }
-    return emit.call(process, warning, type, code, ctor);
-  };
-}
-
-function authDbPath() {
-  if (process.env.AUTH_DB_PATH) return path.resolve(process.env.AUTH_DB_PATH);
-  return path.resolve(__dirname, '..', 'private', 'auth.sqlite');
-}
+const { openMysql } = require('./mysqlDb.cjs');
 
 function secret() {
   const fromEnv = process.env.AUTH_SECRET;
@@ -65,76 +47,137 @@ function randomToken() {
 
 let database;
 
+function ensureAuthDb() {
+  return db();
+}
+
 function db() {
   if (database) return database;
-  silenceSqliteWarning();
-  const { DatabaseSync } = require('node:sqlite');
-  const file = authDbPath();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  database = new DatabaseSync(file);
-  database.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA busy_timeout = 5000;
+  const conn = openMysql();
+  conn.exec(`
     CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      phone TEXT NOT NULL UNIQUE,
-      created_at INTEGER NOT NULL
+      id VARCHAR(64) PRIMARY KEY,
+      phone VARCHAR(32) UNIQUE,
+      email VARCHAR(255) UNIQUE,
+      password_hash VARCHAR(255),
+      created_at BIGINT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS otp_codes (
-      phone TEXT PRIMARY KEY,
-      code_hash TEXT NOT NULL,
-      expires_at INTEGER NOT NULL,
-      created_at INTEGER NOT NULL
+      phone VARCHAR(32) PRIMARY KEY,
+      code_hash VARCHAR(64) NOT NULL,
+      expires_at BIGINT NOT NULL,
+      created_at BIGINT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS phone_guards (
-      phone TEXT PRIMARY KEY,
-      failures INTEGER NOT NULL,
-      locked_until INTEGER NOT NULL
+      phone VARCHAR(32) PRIMARY KEY,
+      failures INT NOT NULL,
+      locked_until BIGINT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS refresh_tokens (
-      token_hash TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      expires_at INTEGER NOT NULL,
-      revoked_at INTEGER,
-      created_at INTEGER NOT NULL
+      token_hash VARCHAR(64) PRIMARY KEY,
+      user_id VARCHAR(64) NOT NULL,
+      expires_at BIGINT NOT NULL,
+      revoked_at BIGINT,
+      created_at BIGINT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS device_pairs (
-      code_hash TEXT PRIMARY KEY,
-      expires_at INTEGER NOT NULL,
-      user_id TEXT,
-      approved_at INTEGER,
-      consumed_at INTEGER,
-      created_at INTEGER NOT NULL
+      code_hash VARCHAR(64) PRIMARY KEY,
+      expires_at BIGINT NOT NULL,
+      user_id VARCHAR(64),
+      approved_at BIGINT,
+      consumed_at BIGINT,
+      created_at BIGINT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS favorites (
-      user_id TEXT NOT NULL,
-      imdb_id TEXT NOT NULL,
-      created_at INTEGER NOT NULL,
+      user_id VARCHAR(64) NOT NULL,
+      imdb_id VARCHAR(16) NOT NULL,
+      created_at BIGINT NOT NULL,
       PRIMARY KEY (user_id, imdb_id)
     );
     CREATE TABLE IF NOT EXISTS progress (
-      user_id TEXT NOT NULL,
-      imdb_id TEXT NOT NULL,
+      user_id VARCHAR(64) NOT NULL,
+      imdb_id VARCHAR(16) NOT NULL,
       uri TEXT NOT NULL,
-      source_key TEXT NOT NULL,
-      source_title TEXT NOT NULL,
-      edition TEXT NOT NULL,
+      source_key VARCHAR(255) NOT NULL,
+      source_title VARCHAR(512) NOT NULL,
+      edition VARCHAR(64) NOT NULL,
       referer TEXT,
-      position REAL NOT NULL,
-      duration REAL NOT NULL,
-      episode_index INTEGER,
-      episode_count INTEGER,
-      updated_at INTEGER NOT NULL,
+      position DOUBLE NOT NULL,
+      duration DOUBLE NOT NULL,
+      episode_index INT,
+      episode_count INT,
+      updated_at BIGINT NOT NULL,
       PRIMARY KEY (user_id, imdb_id)
     );
     CREATE TABLE IF NOT EXISTS rate_events (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      bucket TEXT NOT NULL,
-      at INTEGER NOT NULL
+      id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      bucket VARCHAR(191) NOT NULL,
+      at BIGINT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS rate_events_bucket_at ON rate_events (bucket, at);
   `);
+  migrateUsers(conn);
+  database = conn;
   return database;
+}
+
+function migrateUsers(conn) {
+  const cols = conn.prepare('PRAGMA table_info(users)').all();
+  const phone = cols.find((col) => String(col.name).toLowerCase() === 'phone');
+  const hasEmail = cols.some((col) => String(col.name).toLowerCase() === 'email');
+  const hasHash = cols.some((col) => String(col.name).toLowerCase() === 'password_hash');
+  if (phone && Number(phone.notnull) === 1) {
+    conn.exec('BEGIN IMMEDIATE');
+    try {
+      conn.exec(`
+        CREATE TABLE users_next (
+          id VARCHAR(64) PRIMARY KEY,
+          phone VARCHAR(32) UNIQUE,
+          email VARCHAR(255) UNIQUE,
+          password_hash VARCHAR(255),
+          created_at BIGINT NOT NULL
+        );
+      `);
+      conn.exec(
+        `INSERT INTO users_next (id, phone, email, password_hash, created_at)
+         SELECT id, NULLIF(phone, ''), ${hasEmail ? 'email' : 'NULL'}, ${hasHash ? 'password_hash' : 'NULL'}, created_at
+         FROM users`,
+      );
+      conn.exec('DROP TABLE users');
+      conn.exec('ALTER TABLE users_next RENAME TO users');
+      conn.exec('COMMIT');
+    } catch (err) {
+      try {
+        conn.exec('ROLLBACK');
+      } catch {
+        /* already closed */
+      }
+      throw err;
+    }
+    return;
+  }
+  if (!hasEmail) conn.exec('ALTER TABLE users ADD COLUMN email TEXT');
+  if (!hasHash) conn.exec('ALTER TABLE users ADD COLUMN password_hash TEXT');
+  conn.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users (email)');
+}
+
+let dummyPasswordHash = '';
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(password, salt, 32, { N: 16384, r: 8, p: 1 });
+  return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
+}
+
+function verifyPassword(password, stored) {
+  const parts = String(stored || '').split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const salt = Buffer.from(parts[1], 'hex');
+  const expected = Buffer.from(parts[2], 'hex');
+  if (!salt.length || !expected.length) return false;
+  const hash = crypto.scryptSync(password, salt, expected.length, { N: 16384, r: 8, p: 1 });
+  if (hash.length !== expected.length) return false;
+  return crypto.timingSafeEqual(hash, expected);
 }
 
 function countBucket(bucket, since) {
@@ -186,6 +229,25 @@ function reserveOtpProbe(ip) {
     { key: `sms:ip:${ip}:60`, windowMs: 60_000, max: 5 },
     { key: `sms:ip:${ip}:3600`, windowMs: 3_600_000, max: 30 },
   ]);
+}
+
+function reserveRegister(ip) {
+  return reserve([{ key: `register:ip:${ip}:3600`, windowMs: 3_600_000, max: 10 }]);
+}
+
+function loginBlocked(email, ip) {
+  const now = Date.now();
+  return (
+    countBucket(`login:fail:${email}`, now - 900_000) >= 8 ||
+    countBucket(`login:fail:ip:${ip}`, now - 900_000) >= 30
+  );
+}
+
+function recordLoginFailure(email, ip) {
+  const now = Date.now();
+  const insert = db().prepare('INSERT INTO rate_events (bucket, at) VALUES (?, ?)');
+  insert.run(`login:fail:${email}`, now);
+  insert.run(`login:fail:ip:${ip}`, now);
 }
 
 function reservePair(ip) {
@@ -281,6 +343,31 @@ function upsertUser(phone) {
   const id = crypto.randomUUID();
   db().prepare('INSERT INTO users (id, phone, created_at) VALUES (?, ?, ?)').run(id, phone, Date.now());
   return id;
+}
+
+function createAccount(email, password) {
+  const existing = db().prepare('SELECT id FROM users WHERE email = ?').get(email);
+  if (existing) return { status: 'exists' };
+  const id = crypto.randomUUID();
+  try {
+    db()
+      .prepare(
+        'INSERT INTO users (id, phone, email, password_hash, created_at) VALUES (?, NULL, ?, ?, ?)',
+      )
+      .run(id, email, hashPassword(password), Date.now());
+  } catch (err) {
+    if (String(err && err.message).includes('UNIQUE')) return { status: 'exists' };
+    throw err;
+  }
+  return { status: 'ok', id };
+}
+
+function authenticate(email, password) {
+  if (!dummyPasswordHash) dummyPasswordHash = hashPassword('not-a-real-password');
+  const user = db().prepare('SELECT id, password_hash FROM users WHERE email = ?').get(email);
+  const ok = verifyPassword(password, user && user.password_hash ? user.password_hash : dummyPasswordHash);
+  if (!user || !user.password_hash || !ok) return null;
+  return user.id;
 }
 
 function saveRefresh(userId) {
@@ -494,6 +581,7 @@ function deleteFavorite(userId, imdbId) {
 }
 
 module.exports = {
+  ensureAuthDb,
   reserveSms,
   reserveOtpProbe,
   reservePair,
@@ -504,6 +592,11 @@ module.exports = {
   phoneLocked,
   checkOtp,
   upsertUser,
+  reserveRegister,
+  loginBlocked,
+  recordLoginFailure,
+  createAccount,
+  authenticate,
   saveRefresh,
   rotateRefresh,
   revokeRefresh,

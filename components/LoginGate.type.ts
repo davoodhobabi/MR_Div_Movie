@@ -1,14 +1,14 @@
 import type { StyleProp, ViewStyle } from 'react-native';
 
-export type LoginPhase = 'phone' | 'code';
+export type LoginMode = 'login' | 'register';
 
 export type LoginGateState = {
-  phone: string;
-  code: string;
-  phase: LoginPhase;
+  mode: LoginMode;
+  email: string;
+  password: string;
+  confirm: string;
   error: string;
   sending: boolean;
-  resendIn: number;
   pairUrl: string;
   pairCode: string;
   split: boolean;
@@ -19,9 +19,10 @@ export type LoginGateState = {
   sheetMounted: boolean;
   sheetBackdropStyle: StyleProp<ViewStyle>;
   sheetStyle: StyleProp<ViewStyle>;
-  setPhone: (value: string) => void;
-  setCode: (value: string) => void;
-  sendCode: () => void;
-  verifyCode: () => void;
-  changePhone: () => void;
+  setEmail: (value: string) => void;
+  setPassword: (value: string) => void;
+  setConfirm: (value: string) => void;
+  submit: () => void;
+  showRegister: () => void;
+  showLogin: () => void;
 };

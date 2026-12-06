@@ -1,6 +1,8 @@
 /**
  * GET /api/catalog/version
  * GET /api/catalog/index
+ * GET /api/catalog/page
+ * GET /api/catalog/genres
  * GET /api/catalog/title/:imdbId
  * GET /api/catalog/person?name=
  * GET /api/catalog/fresh
@@ -182,12 +184,195 @@ function indexRow(row) {
   };
 }
 
+const PAGE_LIMIT = 20;
+
+const SCORE_SQL = `CASE
+  WHEN i.imdb_rating > 10 AND i.imdb_votes >= 0 AND i.imdb_votes <= 10 THEN i.imdb_votes
+  WHEN i.imdb_rating >= 0 AND i.imdb_rating <= 10 THEN i.imdb_rating
+  ELSE NULL
+END`;
+
+const VOTES_SQL = `CASE
+  WHEN i.imdb_rating > 10 AND i.imdb_votes >= 0 AND i.imdb_votes <= 10 THEN i.imdb_rating
+  ELSE i.imdb_votes
+END`;
+
+let genreCache = null;
+
+function listParam(params, key) {
+  const values = [];
+  for (const value of params.getAll(key)) {
+    for (const part of String(value).split(',')) {
+      const trimmed = part.trim();
+      if (trimmed) values.push(trimmed);
+    }
+  }
+  return values;
+}
+
+function clampPageLimit(value) {
+  if (value == null || value === '') return PAGE_LIMIT;
+  const limit = Number(value);
+  if (!Number.isFinite(limit)) return PAGE_LIMIT;
+  return Math.max(1, Math.min(PAGE_LIMIT, Math.floor(limit)));
+}
+
+function listSelect(conn) {
+  const metaNames = new Set(
+    conn.prepare('PRAGMA table_info(title_meta)').all().map((column) => String(column.name).toLowerCase()),
+  );
+  return {
+    genresSql: metaNames.has('genres_json') ? 'm.genres_json' : 'NULL AS genres_json',
+    languageSql: metaNames.has('original_language')
+      ? 'm.original_language'
+      : 'NULL AS original_language',
+    runtimeSql: metaNames.has('runtime') ? 'm.runtime' : 'NULL AS runtime',
+    hasGenres: metaNames.has('genres_json'),
+    hasLanguage: metaNames.has('original_language'),
+  };
+}
+
+const GENRE_ROWS = `JSON_TABLE(
+  CASE WHEN JSON_VALID(m.genres_json) THEN m.genres_json ELSE '[]' END,
+  '$[*]' COLUMNS (value VARCHAR(191) PATH '$')
+) g`;
+
+function genreMatchSql(label, params, columns) {
+  if (label === ANIME_GENRE && columns.hasLanguage && columns.hasGenres) {
+    return `(m.original_language = 'ja' AND EXISTS (
+      SELECT 1 FROM ${GENRE_ROWS}
+      WHERE LOWER(g.value) = 'animation'
+    ))`;
+  }
+  if (!columns.hasGenres) return '0';
+  const names = Object.entries(GENRE_FA)
+    .filter(([, fa]) => fa === label)
+    .map(([en]) => en);
+  if (!names.includes(label)) names.push(label);
+  params.push(...names);
+  const marks = names.map(() => '?').join(', ');
+  return `EXISTS (
+    SELECT 1 FROM ${GENRE_ROWS}
+    WHERE g.value IN (${marks})
+  )`;
+}
+
+function loadPage(conn, params) {
+  const columns = listSelect(conn);
+  const where = [];
+  const whereParams = [];
+  const ids = listParam(params, 'ids').filter((id) => IMDB_RE.test(id)).slice(0, 500);
+  const askedIds = params.has('ids');
+  if (askedIds && ids.length === 0) return { total: 0, items: [] };
+  if (ids.length > 0) {
+    where.push(`i.imdb_id IN (${ids.map(() => '?').join(', ')})`);
+    whereParams.push(...ids);
+  } else {
+    const type = params.get('type');
+    if (type === 'series') where.push(`i.type = 'series'`);
+    else if (type === 'movie') where.push(`(i.type IS NULL OR i.type <> 'series')`);
+  }
+  const q = String(params.get('q') || '').trim().toLowerCase();
+  if (q) {
+    where.push(`instr(lower(i.search_key), ?) > 0`);
+    whereParams.push(q);
+  }
+  if (!askedIds) {
+    const yearFrom = params.get('yearFrom');
+    const yearTo = params.get('yearTo');
+    if (yearFrom != null && yearFrom !== '' && Number.isFinite(Number(yearFrom))) {
+      where.push('i.year >= ?');
+      whereParams.push(Number(yearFrom));
+    }
+    if (yearTo != null && yearTo !== '' && Number.isFinite(Number(yearTo))) {
+      where.push('i.year <= ?');
+      whereParams.push(Number(yearTo));
+    }
+    const ratingMin = params.get('ratingMin');
+    const ratingMax = params.get('ratingMax');
+    if (ratingMin != null && ratingMin !== '' && Number.isFinite(Number(ratingMin))) {
+      where.push(`${SCORE_SQL} >= ?`);
+      whereParams.push(Number(ratingMin));
+    }
+    if (ratingMax != null && ratingMax !== '' && Number.isFinite(Number(ratingMax))) {
+      where.push(`${SCORE_SQL} < ?`);
+      whereParams.push(Number(ratingMax));
+    }
+    for (const genre of listParam(params, 'genres')) {
+      where.push(genreMatchSql(genre, whereParams, columns));
+    }
+  }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  let order = 'i.sort_index';
+  const orderParams = [];
+  if (ids.length > 0) {
+    order = `CASE i.imdb_id ${ids
+      .map((_, index) => `WHEN ? THEN ${index}`)
+      .join(' ')} ELSE ${ids.length} END`;
+    orderParams.push(...ids);
+  } else if (params.get('sort') === 'rating') {
+    order = `${SCORE_SQL} IS NULL, ${SCORE_SQL} DESC, ${VOTES_SQL} DESC, i.sort_index`;
+  }
+  const from = `FROM items i LEFT JOIN title_meta m ON m.imdb_id = i.imdb_id ${whereSql}`;
+  const total = Number(
+    conn.prepare(`SELECT COUNT(*) AS total ${from}`).get(...whereParams).total || 0,
+  );
+  const limit = clampPageLimit(params.get('limit'));
+  const offset = Math.max(0, Math.floor(Number(params.get('offset')) || 0));
+  const rows = conn
+    .prepare(
+      `SELECT i.sort_index, i.title, i.title_fa, i.year, i.imdb_id, i.type,
+              i.imdb_votes, i.imdb_rating, i.search_key,
+              ${columns.genresSql}, ${columns.languageSql}, ${columns.runtimeSql}
+       ${from}
+       ORDER BY ${order}
+       LIMIT ? OFFSET ?`,
+    )
+    .all(...whereParams, ...orderParams, limit, offset);
+  return { total, items: rows.map(indexRow) };
+}
+
+function loadGenreNames(conn, type) {
+  const revision = getState(conn, 'revision') || '0';
+  const key = type === 'series' || type === 'movie' ? type : 'all';
+  if (!genreCache || genreCache.revision !== revision) {
+    genreCache = { revision };
+  }
+  if (genreCache[key]) return genreCache[key];
+  const columns = listSelect(conn);
+  const where =
+    key === 'series'
+      ? `WHERE i.type = 'series'`
+      : key === 'movie'
+        ? `WHERE (i.type IS NULL OR i.type <> 'series')`
+        : '';
+  const rows = conn
+    .prepare(
+      `SELECT ${columns.genresSql}, ${columns.languageSql}
+       FROM items i
+       LEFT JOIN title_meta m ON m.imdb_id = i.imdb_id
+       ${where}`,
+    )
+    .all();
+  const counts = new Map();
+  for (const row of rows) {
+    for (const name of catalogGenres(row.genres_json, row.original_language)) {
+      counts.set(name, (counts.get(name) || 0) + 1);
+    }
+  }
+  const names = [...counts.entries()]
+    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0], 'fa'))
+    .map(([name]) => name);
+  genreCache[key] = names;
+  return names;
+}
+
 function loadIndex(conn) {
   const revision = getState(conn, 'revision') || '0';
   const etag = `"${revision}:g1"`;
   if (indexCache && indexCache.revision === revision) return indexCache;
   const metaNames = new Set(
-    conn.prepare('PRAGMA table_info(title_meta)').all().map((column) => column.name),
+    conn.prepare('PRAGMA table_info(title_meta)').all().map((column) => String(column.name).toLowerCase()),
   );
   const genresSql = metaNames.has('genres_json') ? 'm.genres_json' : 'NULL AS genres_json';
   const languageSql = metaNames.has('original_language')
@@ -442,6 +627,19 @@ function handleCatalog(req, res, parsed) {
 
   if (pathname === '/api/catalog/fresh') {
     sendJson(res, 200, loadFresh(conn));
+    return true;
+  }
+
+  if (pathname === '/api/catalog/page') {
+    sendJson(res, 200, loadPage(conn, parsed.searchParams));
+    return true;
+  }
+
+  if (pathname === '/api/catalog/genres') {
+    const type = parsed.searchParams.get('type');
+    sendJson(res, 200, {
+      genres: loadGenreNames(conn, type === 'movie' || type === 'series' ? type : ''),
+    });
     return true;
   }
 

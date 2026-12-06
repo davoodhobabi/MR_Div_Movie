@@ -52,12 +52,14 @@ const HOST_NODE_FILES = [
   'catalogSchedule.cjs',
   'authDb.cjs',
   'authTokens.cjs',
-  'kavenegar.cjs',
   'v2Api.cjs',
   'crawlEpisodes.cjs',
   'episodeListing.cjs',
   'fill-fresh.cjs',
   'persianEnrich.cjs',
+  'mysqlDb.cjs',
+  'mysqlWorker.cjs',
+  'sqlDialect.cjs',
 ];
 
 function die(message, code = 1) {
@@ -112,6 +114,14 @@ function syncHostSources() {
   }
 }
 
+function releaseRank(name) {
+  const code = name.match(/-vc(\d+)/);
+  if (code) return Number(code[1]);
+  const version = name.match(/(\d+)\.(\d+)\.(\d+)/);
+  if (!version) return 0;
+  return Number(version[1]) * 10000 + Number(version[2]) * 100 + Number(version[3]);
+}
+
 function latestMatching(dir, re) {
   if (!fs.existsSync(dir)) return null;
   const files = fs
@@ -119,44 +129,46 @@ function latestMatching(dir, re) {
     .filter((name) => re.test(name))
     .map((name) => {
       const full = path.join(dir, name);
-      return { full, mtime: fs.statSync(full).mtimeMs, size: fs.statSync(full).size };
+      return {
+        full,
+        rank: releaseRank(name),
+        mtime: fs.statSync(full).mtimeMs,
+        size: fs.statSync(full).size,
+      };
     })
     .filter((item) => item.size > 1_000_000)
-    .sort((a, b) => b.mtime - a.mtime);
+    .sort((a, b) => b.rank - a.rank || b.mtime - a.mtime);
   return files[0]?.full || null;
 }
 
 function ensureSiteApks() {
   const publicDownloads = path.join(ROOT, 'public', 'downloads');
   fs.mkdirSync(publicDownloads, { recursive: true });
-  const targets = [
-    path.join(publicDownloads, 'android.apk'),
-    path.join(publicDownloads, 'android-tv.apk'),
-  ];
 
-  const source =
-    latestMatching(path.join(ROOT, 'releases', 'android'), /MrDiv_Movie-.*-phone\.apk$/) ||
-    latestMatching(path.join(ROOT, 'releases', 'tv'), /MrDiv_Movie-.*-tv\.apk$/) ||
-    latestMatching(path.join(ROOT, 'releases', 'tv'), /MrDiv_Movie-.*-android-tv\.apk$/) ||
-    (fs.existsSync(path.join(ROOT, 'host', 'downloads', 'MrDiv_Movie.apk'))
-      ? path.join(ROOT, 'host', 'downloads', 'MrDiv_Movie.apk')
-      : null) ||
+  const built =
     (fs.existsSync(path.join(ROOT, 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'))
       ? path.join(ROOT, 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk')
       : null);
+  const phone =
+    latestMatching(path.join(ROOT, 'releases', 'android'), /MrDiv_Movie-.*-phone\.apk$/) ||
+    latestMatching(path.join(ROOT, 'releases', 'android'), /MrDiv_Movie-.*\.apk$/) ||
+    built;
+  const tv =
+    latestMatching(path.join(ROOT, 'releases', 'tv'), /MrDiv_Movie-.*-tv\.apk$/) ||
+    latestMatching(path.join(ROOT, 'releases', 'tv'), /MrDiv_Movie-.*-android-tv\.apk$/) ||
+    phone;
 
-  for (const target of targets) {
-    if (fs.existsSync(target) && fs.statSync(target).size > 1_000_000) {
-      console.log('apk ready', path.relative(ROOT, target), fs.statSync(target).size);
-      continue;
-    }
+  const mapping = [
+    ['android.apk', phone || tv],
+    ['android-tv.apk', tv],
+  ];
+
+  for (const [name, source] of mapping) {
     if (!source) {
-      die(
-        `Missing ${path.relative(ROOT, target)}. Build first (./scripts/release-apk.sh) or pass --skip-apks.`,
-      );
+      die(`Missing ${name}. Build first (./scripts/release-apk.sh) or pass --skip-apks.`);
     }
-    fs.copyFileSync(source, target);
-    console.log('apk copy', path.relative(ROOT, source), '→', path.relative(ROOT, target));
+    fs.copyFileSync(source, path.join(publicDownloads, name));
+    console.log('apk', name, '←', path.relative(ROOT, source));
   }
 
   const distDownloads = path.join(ROOT, 'host', 'dist', 'downloads');
@@ -385,6 +397,41 @@ for attempt in range(1, 8):
         stamp = str(int(time.time())).encode()
         ftp.storbinary("STOR restart.txt", BytesIO(stamp))
         print("restart touched", flush=True)
+
+        def sqlite_base(name):
+            return name.replace("\\\\", "/").rstrip("/").split("/")[-1]
+
+        def is_sqlite_name(name):
+            base = sqlite_base(name)
+            if base in (".", "..", ""):
+                return False
+            return ".sqlite" in base.lower() or base == "migrate-sqlite-to-mysql.cjs"
+
+        def delete_sqlite(directory):
+            try:
+                ftp.cwd(directory)
+            except Exception as err:
+                print("skip-dir", directory, err, flush=True)
+                return
+            try:
+                names = ftp.nlst()
+            except Exception as err:
+                print("skip-list", directory, err, flush=True)
+                return
+            for raw in names:
+                base = sqlite_base(raw)
+                if not is_sqlite_name(base):
+                    continue
+                try:
+                    ftp.delete(base)
+                    print("delete", directory.rstrip("/") + "/" + base, flush=True)
+                except Exception as err:
+                    print("delete-fail", base, err, flush=True)
+
+        parts = [p for p in root.strip("/").split("/") if p]
+        private_dir = "/private" if len(parts) <= 1 else "/" + "/".join(parts[:-1]) + "/private"
+        delete_sqlite(root)
+        delete_sqlite(private_dir)
 
         ftp.quit()
         print("ftp done", flush=True)

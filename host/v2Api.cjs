@@ -1,6 +1,5 @@
 const authDb = require('./authDb.cjs');
 const { issueTokens, signMedia, verify } = require('./authTokens.cjs');
-const { sendVerifyCode } = require('./kavenegar.cjs');
 
 const MEDIA_PREFIXES = [
   '/api/v2/poster-image',
@@ -49,13 +48,16 @@ function pairCode(value) {
   return /^\d{6}$/.test(code) ? code : '';
 }
 
-function normalizePhone(input) {
-  let phone = englishDigits(input).replace(/\D/g, '');
-  if (phone.startsWith('0098')) phone = phone.slice(2);
-  if (phone.startsWith('0') && phone.length === 11) phone = `98${phone.slice(1)}`;
-  else if (phone.length === 10 && phone.startsWith('9')) phone = `98${phone}`;
-  if (!/^989\d{9}$/.test(phone)) return null;
-  return phone;
+function normalizeEmail(value) {
+  if (typeof value !== 'string') return '';
+  const email = value.trim().toLowerCase();
+  if (email.length < 6 || email.length > 254) return '';
+  if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) return '';
+  return email;
+}
+
+function passwordOk(value) {
+  return typeof value === 'string' && value.length >= 8 && value.length <= 128;
 }
 
 function readBody(req) {
@@ -243,41 +245,43 @@ async function handleAuth(req, res, parsed) {
   }
   const ip = clientIp(req);
 
-  if (pathname === '/api/v2/auth/otp') {
-    const phone = normalizePhone(body.phone);
-    if (!phone) {
-      authDb.reserveOtpProbe(ip);
-      sendJson(res, 200, { ok: true });
+  if (pathname === '/api/v2/auth/register') {
+    const email = normalizeEmail(body.email);
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!email || !passwordOk(password)) {
+      sendJson(res, 400, { error: 'invalid' });
       return true;
     }
-    if (authDb.phoneLocked(phone) || !authDb.reserveSms(phone, ip)) {
-      sendJson(res, 200, { ok: true });
+    if (!authDb.reserveRegister(ip)) {
+      sendJson(res, 429, { error: 'rate' });
       return true;
     }
-    const code = authDb.makeOtpCode();
-    const sent = await sendVerifyCode(phone, code);
-    if (sent) authDb.saveOtp(phone, code);
-    sendJson(res, 200, { ok: true });
+    const created = authDb.createAccount(email, password);
+    if (created.status === 'exists') {
+      sendJson(res, 409, { error: 'exists' });
+      return true;
+    }
+    sendJson(res, 200, tokenPayload(created.id, authDb.saveRefresh(created.id)));
     return true;
   }
 
-  if (pathname === '/api/v2/auth/verify') {
-    const phone = normalizePhone(body.phone);
-    const code = englishDigits(body.code).replace(/\D/g, '');
-    if (!phone || !/^\d{5}$/.test(code)) {
+  if (pathname === '/api/v2/auth/login') {
+    const email = normalizeEmail(body.email);
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!email || !passwordOk(password)) {
       sendJson(res, 401, { error: 'invalid' });
       return true;
     }
-    const result = authDb.checkOtp(phone, code);
-    if (result.status === 'locked') {
+    if (authDb.loginBlocked(email, ip)) {
       sendJson(res, 401, { error: 'locked' });
       return true;
     }
-    if (result.status !== 'ok') {
+    const userId = authDb.authenticate(email, password);
+    if (!userId) {
+      authDb.recordLoginFailure(email, ip);
       sendJson(res, 401, { error: 'invalid' });
       return true;
     }
-    const userId = authDb.upsertUser(phone);
     sendJson(res, 200, tokenPayload(userId, authDb.saveRefresh(userId)));
     return true;
   }

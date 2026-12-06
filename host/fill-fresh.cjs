@@ -7,7 +7,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { catalogDbPath, openCatalogDb } = require('./catalogDb.cjs');
+const { catalogDataDir, openCatalogDb } = require('./catalogDb.cjs');
 
 const PERSIAN_RE = /[\u0600-\u06FF]/;
 const RATE_MAX = 4;
@@ -24,7 +24,7 @@ function sleep(ms) {
 function readTmdbKey() {
   const fromEnv = (process.env.TMDB_API_KEY || '').trim();
   if (fromEnv) return fromEnv;
-  const file = path.join(path.dirname(catalogDbPath()), 'tmdb.key');
+  const file = path.join(catalogDataDir(), 'tmdb.key');
   const raw = fs.readFileSync(file, 'utf8');
   const line =
     raw

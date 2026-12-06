@@ -17,7 +17,7 @@
 
 این بسته را **جایگزین** اپ قبلی روی `movie.mr-div.ir` کن (همان Application root).
 
-- Node ۲۲+ (برای `node:sqlite`)
+- Node ۲۲+
 - Application startup file: `server.js`
 - فقط **Start App** (نه Run Start جداگانه)
 - پورت از `PORT`
@@ -41,19 +41,13 @@
 
 ## کاتالوگ
 
-دیتابیس SQLite خارج از پوشهٔ دیپلوی است تا FTP آن را عوض نکند. پیش‌فرض، کنار ریشهٔ اپ:
+دیتابیس MySQL است و از متغیرهای `MYSQL_HOST`، `MYSQL_PORT`، `MYSQL_USER`، `MYSQL_PASSWORD` و `MYSQL_DATABASE` خوانده می‌شود.
 
-`../private/catalog.sqlite`
-
-روی سی‌پنل بهتر است مسیر قابل‌نوشتن را خودتان بدهید، مثلاً:
-
-`CATALOG_DB_PATH=/home/USER/dmovie-catalog/catalog.sqlite`
-
-کلید TMDB (نسخهٔ ۳، یا توکن خواندن JWT) را در یک خط داخل فایلی کنار دیتابیس بگذار:
+کلید TMDB (نسخهٔ ۳، یا توکن خواندن JWT) را در یک خط داخل این فایل بگذار:
 
 `private/tmdb.key`
 
-اگر دیتابیس جای دیگری است، `tmdb.key` را در همان پوشهٔ `CATALOG_DB_PATH` بگذار.
+اگر این پوشه جای دیگری است، مسیرش را با `CATALOG_DB_PATH` بده. `tmdb.key` در همان پوشه قرار می‌گیرد.
 
 جاب هفتگی، یکشنبه ساعت ۴ صبح. `flock` جلوی اجرای هم‌زمان را می‌گیرد؛ خود اسکریپت هم قفل فایل کنار دیتابیس دارد.
 

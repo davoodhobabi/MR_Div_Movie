@@ -5,13 +5,13 @@ import { useCatalog } from '../../context/CatalogContext';
 import { GlassScreen } from '../../context/GlassContext';
 
 export default function FavoritesScreen() {
-  const { favorites } = useCatalog();
+  const { favoriteIds } = useCatalog();
 
   return (
     <GlassScreen captureTabBarBlur>
       <SafeAreaView style={styles.safe} edges={['top']}>
         <CatalogBrowseList
-          items={favorites}
+          source={{ kind: 'favorites', ids: favoriteIds }}
           title={strings.favoritesTitle}
           emptyIcon="heart-outline"
           emptyTitle={strings.favoritesEmpty}

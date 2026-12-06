@@ -28,3 +28,7 @@ export type ActiveBrowseChip = {
 export type BrowseFilterOptions = {
   genres: string[];
 };
+
+export type CatalogBrowseSource =
+  | { kind: 'movie' | 'series' }
+  | { kind: 'favorites'; ids: string[] };

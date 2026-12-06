@@ -8,7 +8,12 @@
  * Persian plots missing from TMDB fall back to Persian Wikipedia.
  *
  * Env:
- *   CATALOG_DB_PATH       sqlite file (default: ../private/catalog.sqlite)
+ *   CATALOG_DB_PATH       lock file and tmdb.key directory
+ *   MYSQL_HOST            MySQL host
+ *   MYSQL_PORT            MySQL port, default 3306
+ *   MYSQL_USER            MySQL user
+ *   MYSQL_PASSWORD        MySQL password
+ *   MYSQL_DATABASE        MySQL database
  *   CATALOG_URL           archive URL
  *   CATALOG_BASE_URL      base for relative file links
  *   CATALOG_SOURCE_FILE   read this file instead of downloading
@@ -31,7 +36,7 @@ const https = require('https');
 const path = require('path');
 const {
   acquireCatalogLock,
-  catalogDbPath,
+  catalogDataDir,
   getState,
   openCatalogDb,
   setState,
@@ -116,7 +121,7 @@ function download(url) {
 }
 
 function tmdbKeyFile() {
-  return path.join(path.dirname(catalogDbPath()), 'tmdb.key');
+  return path.join(catalogDataDir(), 'tmdb.key');
 }
 
 function readTmdbKeyFile() {
@@ -364,9 +369,9 @@ function seasonMaxFromJson(raw) {
 function syncArchive(db, items) {
   db.exec('BEGIN IMMEDIATE');
   try {
-    db.exec('DROP TABLE IF EXISTS temp.seen');
-    db.exec('CREATE TEMP TABLE seen (imdb_id TEXT PRIMARY KEY)');
-    const seen = db.prepare('INSERT OR IGNORE INTO seen (imdb_id) VALUES (?)');
+    db.exec('DROP TEMPORARY TABLE IF EXISTS seen');
+    db.exec('CREATE TEMPORARY TABLE seen (imdb_id VARCHAR(16) PRIMARY KEY)');
+    const seen = db.prepare('INSERT IGNORE INTO seen (imdb_id) VALUES (?)');
     const previousRows = db
       .prepare(
         `SELECT imdb_id, type, title, title_fa, year, sources_json,
@@ -634,7 +639,7 @@ async function main() {
   const skipWikipedia = process.argv.includes('--skip-wikipedia');
   const skipEpisodes = process.argv.includes('--skip-episodes');
   if (episodesOnly) {
-    log('db', catalogDbPath());
+    log('db', process.env.MYSQL_DATABASE || 'mysql');
     const db = openCatalogDb();
     await crawlEpisodes(db);
     db.close();
@@ -644,7 +649,7 @@ async function main() {
 
   if (persianOnly) {
     acquireCatalogLock();
-    log('db', catalogDbPath());
+    log('db', process.env.MYSQL_DATABASE || 'mysql');
     log('persian-only');
     const db = openCatalogDb();
     await fillPersianPlots(db, null);
@@ -658,7 +663,7 @@ async function main() {
   if (metadataOnly) {
     acquireCatalogLock();
     const limit = Number(process.env.CATALOG_META_LIMIT || '0');
-    log('db', catalogDbPath());
+    log('db', process.env.MYSQL_DATABASE || 'mysql');
     log('metadata-only, archive skipped');
     const db = openCatalogDb();
     const auth = tmdbAuth();
@@ -682,7 +687,7 @@ async function main() {
   const archiveOnly = process.argv.includes('--archive-only');
   const limit = Number(process.env.CATALOG_META_LIMIT || '0');
   const baseUrl = process.env.CATALOG_BASE_URL || ARCHIVE_BASE;
-  log('db', catalogDbPath());
+  log('db', process.env.MYSQL_DATABASE || 'mysql');
 
   const text = await loadArchiveText();
   const items = parseArchiveJs(text, baseUrl);

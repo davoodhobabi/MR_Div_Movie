@@ -24,6 +24,7 @@ const sessions = new Map();
 const inflight = new Map();
 const segmentCache = new Map();
 const segmentJobs = new Map();
+const sessionEncodeChains = new Map();
 
 function sendJson(res, status, body) {
   res.statusCode = status;
@@ -122,7 +123,6 @@ function playlistFor(session, mediaToken) {
     '#EXT-X-VERSION:3',
     '#EXT-X-TARGETDURATION:10',
     '#EXT-X-PLAYLIST-TYPE:VOD',
-    '#EXT-X-INDEPENDENT-SEGMENTS',
     '#EXT-X-MEDIA-SEQUENCE:0',
   ];
   const step = session.stepMs / 1000;
@@ -137,24 +137,35 @@ function playlistFor(session, mediaToken) {
   return lines.join('\n');
 }
 
-function audioArgs(session) {
-  const copyAudio = ['aac', 'mp3', 'ac3', 'eac3', 'alac'].includes(session.audio || '');
-  if (!session.audio) return ['-an'];
-  if (copyAudio) return ['-map', '0:a:0', '-c:a', 'copy'];
-  return ['-map', '0:a:0', '-c:a', 'aac', '-b:a', '96k', '-ac', '2'];
+function segmentHttpInputOpts() {
+  return [
+    '-reconnect',
+    '1',
+    '-reconnect_at_eof',
+    '1',
+    '-reconnect_streamed',
+    '1',
+    '-reconnect_on_network_error',
+    '1',
+    '-reconnect_delay_max',
+    '2',
+    '-rw_timeout',
+    '15000000',
+  ];
 }
 
-function transcodeSegment(ffmpeg, session, start) {
-  const preroll = start > 0 ? Math.min(2, start) : 0;
+function segmentInputHead(session, start) {
+  const preroll = start > 0 ? Math.min(5, start) : 0;
   const inputSeek = Math.max(0, start - preroll);
   const outputSeek = start - inputSeek;
-  const args = [
+  return [
     '-hide_banner',
     '-loglevel',
     'error',
     '-nostdin',
     '-user_agent',
     USER_AGENT,
+    ...segmentHttpInputOpts(),
     '-ss',
     inputSeek.toFixed(3),
     '-i',
@@ -163,53 +174,85 @@ function transcodeSegment(ffmpeg, session, start) {
     outputSeek.toFixed(3),
     '-t',
     (session.stepMs / 1000).toFixed(3),
-    '-map',
-    '0:v:0',
-    '-c:v',
-    'libx264',
-    '-preset',
-    'ultrafast',
-    '-tune',
-    'zerolatency',
-    '-crf',
-    '26',
-    ...audioArgs(session).map((part) => (part === '-c:a' ? '-c:a' : part)),
+  ];
+}
+
+function segmentInputHeadFast(session, start) {
+  return [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-nostdin',
+    '-user_agent',
+    USER_AGENT,
+    ...segmentHttpInputOpts(),
+    '-ss',
+    Math.max(0, start).toFixed(3),
+    '-i',
+    session.target,
+    '-t',
+    (session.stepMs / 1000).toFixed(3),
+  ];
+}
+
+function segmentMpegTail() {
+  return [
     '-f',
     'mpegts',
     '-muxdelay',
     '0',
+    '-muxpreload',
+    '0',
+    '-mpegts_flags',
+    '+resend_headers',
     'pipe:1',
   ];
-  // audioArgs already includes -c:a copy or aac. Re-encode audio so the cut is exact.
-  const audio = session.audio
-    ? [
-        '-map',
-        `0:a:${session.audioIndex || 0}`,
-        '-c:a',
-        'aac',
-        '-b:a',
-        '96k',
-        '-ac',
-        '2',
-      ]
-    : ['-an'];
-  const finalArgs = [
-    '-hide_banner',
-    '-loglevel',
-    'error',
-    '-nostdin',
-    '-user_agent',
-    USER_AGENT,
-    '-ss',
-    inputSeek.toFixed(3),
-    '-i',
-    session.target,
-    '-ss',
-    outputSeek.toFixed(3),
-    '-t',
-    (session.stepMs / 1000).toFixed(3),
-    '-map',
-    '0:v:0',
+}
+
+function segmentMpegTailOffset(start) {
+  const safeStart = Math.max(0, Number(start) || 0);
+  const tail = [
+    '-f',
+    'mpegts',
+    '-muxdelay',
+    '0',
+    '-muxpreload',
+    '0',
+    '-mpegts_flags',
+    '+resend_headers',
+  ];
+  if (safeStart > 0.001) {
+    tail.push('-output_ts_offset', safeStart.toFixed(3));
+  }
+  tail.push('pipe:1');
+  return tail;
+}
+
+function segmentPtsSeconds(start) {
+  return Math.max(0, Number(start) || 0).toFixed(6);
+}
+
+function segmentTimelineVideo(start) {
+  const pts = segmentPtsSeconds(start);
+  return ['-vf', `setpts=PTS-STARTPTS+${pts}/TB`];
+}
+
+function segmentTimelineAudio(start) {
+  const pts = segmentPtsSeconds(start);
+  return ['-af', `asetpts=PTS-STARTPTS+${pts}/TB`];
+}
+
+function segmentVideoCopyArgs(session) {
+  const video = session.video;
+  if (video === 'h264' || video === 'avc') {
+    return ['-map', '0:v:0', '-c:v', 'copy', '-bsf:v', 'h264_mp4toannexb'];
+  }
+  return null;
+}
+
+function segmentVideoEncodeArgs(session) {
+  const gop = Math.max(24, Math.round((session.stepMs / 1000) * 24));
+  return [
     '-c:v',
     'libx264',
     '-preset',
@@ -218,55 +261,174 @@ function transcodeSegment(ffmpeg, session, start) {
     'zerolatency',
     '-pix_fmt',
     'yuv420p',
+    '-profile:v',
+    'main',
+    '-level',
+    '4.0',
     '-crf',
     '26',
+    '-g',
+    String(gop),
+    '-keyint_min',
+    String(gop),
+    '-sc_threshold',
+    '0',
     '-maxrate',
     '1800k',
     '-bufsize',
     '3600k',
-    ...audio,
-    '-f',
-    'mpegts',
-    '-muxdelay',
-    '0',
-    'pipe:1',
   ];
-  return new Promise((resolve, reject) => {
-    const child = spawn(ffmpeg, finalArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
-    const chunks = [];
-    let size = 0;
-    let stderr = '';
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL');
-      reject(new Error('segment_timeout'));
-    }, 25000);
-    child.stdout.on('data', (chunk) => {
-      size += chunk.length;
-      if (size > 12 * 1024 * 1024) {
+}
+
+function segmentVideoMapEncode(session, start) {
+  return ['-map', '0:v:0', ...segmentTimelineVideo(start), ...segmentVideoEncodeArgs(session)];
+}
+
+function segmentVideoMapEncodePlain(session) {
+  return ['-map', '0:v:0', ...segmentVideoEncodeArgs(session)];
+}
+
+function segmentAudioArgs(session, audioIndex, mode, start) {
+  if (!session.audio || mode === 'silent') return ['-an'];
+  if (
+    mode === 'copy' &&
+    start < 0.05 &&
+    ['aac', 'mp3', 'ac3', 'eac3', 'alac'].includes(session.audio || '')
+  ) {
+    return ['-map', `0:a:${audioIndex}?`, '-c:a', 'copy'];
+  }
+  if (mode === 'plain-aac') {
+    return [
+      '-map',
+      `0:a:${audioIndex}?`,
+      '-c:a',
+      'aac',
+      '-b:a',
+      '96k',
+      '-ac',
+      '2',
+    ];
+  }
+  return [
+    '-map',
+    `0:a:${audioIndex}?`,
+    ...segmentTimelineAudio(start),
+    '-c:a',
+    'aac',
+    '-b:a',
+    '96k',
+    '-ac',
+    '2',
+  ];
+}
+
+function segmentAttemptList(session, start) {
+  const accurate = segmentInputHead(session, start);
+  const fast = segmentInputHeadFast(session, start);
+  const tails =
+    start > 0.05
+      ? [segmentMpegTailOffset(start), segmentMpegTail()]
+      : [segmentMpegTail()];
+  const vPlain = segmentVideoMapEncodePlain(session);
+  const vTimeline = segmentVideoMapEncode(session, start);
+  const vCopy = segmentVideoCopyArgs(session);
+  const heads = [fast, accurate];
+  const attempts = [];
+  const seen = new Set();
+  const timeoutMs = start > 0.05 ? 150000 : 90000;
+  const add = (head, videoArgs, audioIndex, audioMode, tail, attemptTimeout) => {
+    const argv = [
+      ...head,
+      ...videoArgs,
+      ...segmentAudioArgs(session, audioIndex, audioMode, start),
+      ...tail,
+    ];
+    const key = argv.join('\0');
+    if (seen.has(key)) return;
+    seen.add(key);
+    attempts.push({ argv, timeoutMs: attemptTimeout });
+  };
+  const audioIndices = [...new Set([session.audioIndex || 0, 0])];
+  const canCopyAudio =
+    start < 0.05 && ['aac', 'mp3', 'ac3', 'eac3', 'alac'].includes(session.audio || '');
+  for (const head of heads) {
+    for (const tail of tails) {
+      for (const audioIndex of audioIndices) {
+        add(head, vPlain, audioIndex, 'plain-aac', tail, timeoutMs);
+      }
+      add(head, vPlain, 0, 'silent', tail, timeoutMs);
+    }
+    if (canCopyAudio) {
+      for (const audioIndex of audioIndices) {
+        add(head, vPlain, audioIndex, 'copy', segmentMpegTail(), timeoutMs);
+      }
+      if (vCopy) {
+        add(head, vCopy, 0, 'copy', segmentMpegTail(), 60000);
+      }
+    }
+    for (const audioIndex of audioIndices) {
+      add(head, vTimeline, audioIndex, 'aac', segmentMpegTail(), timeoutMs);
+    }
+    add(head, vTimeline, 0, 'silent', segmentMpegTail(), timeoutMs);
+  }
+  return attempts;
+}
+
+function transcodeSegment(ffmpeg, session, start) {
+  const run = (argv, timeoutMs) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(ffmpeg, argv, { stdio: ['ignore', 'pipe', 'pipe'] });
+      const chunks = [];
+      let size = 0;
+      let stderr = '';
+      const timer = setTimeout(() => {
         child.kill('SIGKILL');
-        reject(new Error('segment_too_large'));
-        return;
+        reject(new Error('segment_timeout'));
+      }, timeoutMs);
+      child.stdout.on('data', (chunk) => {
+        size += chunk.length;
+        if (size > 64 * 1024 * 1024) {
+          child.kill('SIGKILL');
+          reject(new Error('segment_too_large'));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      child.stderr.on('data', (chunk) => {
+        stderr += String(chunk);
+        if (stderr.length > 4000) stderr = stderr.slice(-4000);
+      });
+      child.on('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        const body = Buffer.concat(chunks);
+        if (body.length < 188) {
+          const tail = stderr.trim().slice(-320);
+          reject(new Error(tail || `empty_${code}`));
+          return;
+        }
+        resolve(body);
+      });
+    });
+
+  const attempts = segmentAttemptList(session, start);
+
+  const tryAll = async () => {
+    let last = new Error('segment_failed');
+    for (const attempt of attempts) {
+      try {
+        return await run(attempt.argv, attempt.timeoutMs);
+      } catch (err) {
+        last = err instanceof Error ? err : new Error(String(err));
       }
-      chunks.push(chunk);
-    });
-    child.stderr.on('data', (chunk) => {
-      stderr += String(chunk);
-      if (stderr.length > 2000) stderr = stderr.slice(-2000);
-    });
-    child.on('error', (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      const body = Buffer.concat(chunks);
-      if (body.length < 188) {
-        reject(new Error(stderr.trim() || `empty_${code}`));
-        return;
-      }
-      resolve(body);
-    });
-  });
+    }
+    throw last;
+  };
+
+  return tryAll();
 }
 
 const probeCache = new Map();
@@ -283,7 +445,7 @@ async function ensureSession(target, audioIndex) {
   const requested = Number.isFinite(audioIndex) ? Math.max(0, audioIndex) : 0;
   const id = crypto
     .createHash('sha1')
-    .update(`enc7:${requested}:${target}`)
+    .update(`enc17:${requested}:${target}`)
     .digest('hex')
     .slice(0, 16);
   const existing = sessions.get(id);
@@ -347,15 +509,21 @@ function loadSegment(session, index) {
   if (pending) return pending;
   const ffmpeg = getFfmpegPath();
   if (!ffmpeg) return Promise.reject(new Error('FFMPEG_MISSING'));
-  const job = transcodeSegment(ffmpeg, session, start)
-    .then((body) => {
+  const run = () =>
+    transcodeSegment(ffmpeg, session, start).then((body) => {
       remember(key, body);
       writeDiskSegment(session.id, index, body);
       return body;
-    })
-    .finally(() => {
-      if (segmentJobs.get(key) === job) segmentJobs.delete(key);
     });
+  const prev = sessionEncodeChains.get(session.id) || Promise.resolve();
+  const chained = prev.catch(() => {}).then(run);
+  sessionEncodeChains.set(session.id, chained);
+  const job = chained.finally(() => {
+    if (sessionEncodeChains.get(session.id) === chained) {
+      sessionEncodeChains.delete(session.id);
+    }
+    if (segmentJobs.get(key) === job) segmentJobs.delete(key);
+  });
   segmentJobs.set(key, job);
   return job;
 }
@@ -420,7 +588,9 @@ async function servePlaylistForTarget(req, res, target) {
       Number.isFinite(requested) ? requested : 0,
     );
     const first = loadSegment(session, 0);
-    loadSegment(session, 1).catch(() => {});
+    loadSegment(session, 1)
+      .catch(() => {})
+      .then(() => loadSegment(session, 2).catch(() => {}));
     try {
       await first;
     } catch {

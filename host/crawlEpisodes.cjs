@@ -6,7 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { catalogDbPath } = require('./catalogDb.cjs');
+const { catalogDataDir } = require('./catalogDb.cjs');
 const { allowedFolder, fetchEpisodeList } = require('./episodeListing.cjs');
 
 const STALE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -18,7 +18,7 @@ function log(...args) {
 }
 
 function episodeLockPath() {
-  return `${catalogDbPath()}.episodes.lock`;
+  return path.join(catalogDataDir(), 'catalog.episodes.lock');
 }
 
 function pidAlive(pid) {
@@ -194,9 +194,9 @@ async function crawlEpisodes(db) {
     }
 
     if (folders.size > 0 && failed === 0) {
-      db.exec('DROP TABLE IF EXISTS temp.keep_folders');
-      db.exec('CREATE TEMP TABLE keep_folders (folder_url TEXT PRIMARY KEY)');
-      const insertKeep = db.prepare('INSERT OR IGNORE INTO keep_folders (folder_url) VALUES (?)');
+      db.exec('DROP TEMPORARY TABLE IF EXISTS keep_folders');
+      db.exec('CREATE TEMPORARY TABLE keep_folders (folder_url VARCHAR(768) PRIMARY KEY)');
+      const insertKeep = db.prepare('INSERT IGNORE INTO keep_folders (folder_url) VALUES (?)');
       for (const folderUrl of folders.keys()) insertKeep.run(folderUrl);
       const removed = db
         .prepare(

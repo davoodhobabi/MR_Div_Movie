@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing } from 'react-native';
-import { persianGenre } from '../lib/catalog/genres';
-import { catalogScores } from '../lib/catalog/rating';
-import { filterCatalog } from '../lib/catalog/search';
+import { fetchCatalogGenres, fetchCatalogPage } from '../lib/catalog/remoteCatalog';
 import type { IndexedCatalogItem } from '../lib/catalog/types';
+import { CATALOG_PAGE_SIZE } from '../lib/catalog/page.type';
+import type { CatalogPageQuery } from '../lib/catalog/page.type';
 import type {
   ActiveBrowseChip,
   BrowseFilterMenu,
   BrowseFilterOptions,
   BrowseMetaFilter,
+  CatalogBrowseSource,
   RatingFilterOption,
   YearFilterOption,
 } from './CatalogBrowseList.type';
@@ -59,49 +60,6 @@ function buildYearFilterOptions(): YearFilterOption[] {
 }
 
 export const yearFilterOptions = buildYearFilterOptions();
-
-function normalizedGenres(genres: string[] | undefined) {
-  const names: string[] = [];
-  for (const genre of genres ?? []) {
-    const label = persianGenre(genre);
-    if (!label || names.includes(label)) continue;
-    names.push(label);
-  }
-  return names;
-}
-
-function matchesYear(year: number | undefined, yearId: string | null) {
-  if (!yearId) return true;
-  const option = yearFilterOptions.find((item) => item.id === yearId);
-  if (!option) return true;
-  if (year == null) return false;
-  if (option.from != null && year < option.from) return false;
-  if (option.to != null && year > option.to) return false;
-  return true;
-}
-
-function matchesRating(rating: number | null, ratingId: string | null) {
-  if (!ratingId) return true;
-  const option = ratingFilterOptions.find((item) => item.id === ratingId);
-  if (!option) return true;
-  if (rating == null) return false;
-  if (option.min != null && rating < option.min) return false;
-  if (option.max != null && rating >= option.max) return false;
-  return true;
-}
-
-function includesAll(genres: string[] | undefined, selected: string[]) {
-  if (selected.length === 0) return true;
-  const have = genres ?? [];
-  return selected.every((genre) => have.includes(genre));
-}
-
-export function matchesBrowseFilter(item: IndexedCatalogItem, meta: BrowseMetaFilter) {
-  if (!includesAll(normalizedGenres(item.genres), meta.genres)) return false;
-  if (!matchesYear(item.year, meta.yearId)) return false;
-  if (!matchesRating(catalogScores(item).rating, meta.ratingId)) return false;
-  return true;
-}
 
 export function browseFilterActive(meta: BrowseMetaFilter) {
   return meta.genres.length > 0 || meta.yearId != null || meta.ratingId != null;
@@ -193,7 +151,7 @@ export function useBrowseSheetMotion(open: boolean) {
   };
 }
 
-export function useBrowseFilter(items: IndexedCatalogItem[], query: string) {
+export function useBrowseFilter(genreNames: string[]) {
   const [meta, setMeta] = useState<BrowseMetaFilter>(emptyBrowseFilter);
   const [open, setOpenState] = useState(false);
   const [menu, setMenu] = useState<BrowseFilterMenu>(null);
@@ -207,24 +165,7 @@ export function useBrowseFilter(items: IndexedCatalogItem[], query: string) {
   const closeMenu = useCallback(() => {
     setMenu(null);
   }, []);
-  const options = useMemo<BrowseFilterOptions>(() => {
-    const counts = new Map<string, number>();
-    for (const item of items) {
-      for (const genre of normalizedGenres(item.genres)) {
-        counts.set(genre, (counts.get(genre) ?? 0) + 1);
-      }
-    }
-    const genres = [...counts.entries()]
-      .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0], 'fa'))
-      .map(([name]) => name);
-    return { genres };
-  }, [items]);
-  const visible = useMemo(() => {
-    const filtered = browseFilterActive(meta)
-      ? items.filter((item) => matchesBrowseFilter(item, meta))
-      : items;
-    return query.trim() ? filterCatalog(filtered, query) : filtered;
-  }, [items, meta, query]);
+  const options = useMemo<BrowseFilterOptions>(() => ({ genres: genreNames }), [genreNames]);
   const chips = useMemo(() => activeBrowseChips(meta), [meta]);
   const filterKey = useMemo(() => JSON.stringify(meta), [meta]);
   const toggleGenre = (genre: string) => {
@@ -248,11 +189,155 @@ export function useBrowseFilter(items: IndexedCatalogItem[], query: string) {
     toggleMenu,
     closeMenu,
     options,
-    visible,
     active: chips.length > 0,
     chips,
     filterKey,
     toggleGenre,
     clear,
+  };
+}
+
+function pageQuery(
+  source: CatalogBrowseSource,
+  meta: BrowseMetaFilter,
+  query: string,
+  offset: number,
+): CatalogPageQuery {
+  const year = yearFilterOptions.find((option) => option.id === meta.yearId);
+  const rating = ratingFilterOptions.find((option) => option.id === meta.ratingId);
+  return {
+    offset,
+    limit: CATALOG_PAGE_SIZE,
+    type: source.kind === 'favorites' ? undefined : source.kind,
+    q: query,
+    genres: meta.genres,
+    yearFrom: year?.from,
+    yearTo: year?.to,
+    ratingMin: rating?.min,
+    ratingMax: rating?.max,
+    ids: source.kind === 'favorites' ? source.ids : undefined,
+  };
+}
+
+export function useCatalogBrowse(source: CatalogBrowseSource, query: string, showFilters: boolean) {
+  const [genreNames, setGenreNames] = useState<string[]>([]);
+  const filter = useBrowseFilter(genreNames);
+  const [items, setItems] = useState<IndexedCatalogItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [pageStatus, setPageStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [debouncedQuery, setDebouncedQuery] = useState(query);
+  const tokenRef = useRef(0);
+  const itemsRef = useRef(items);
+  const loadingRef = useRef(false);
+  itemsRef.current = items;
+  const sourceRef = useRef(source);
+  const metaRef = useRef(filter.meta);
+  const queryTextRef = useRef(debouncedQuery);
+  sourceRef.current = source;
+  metaRef.current = filter.meta;
+  queryTextRef.current = debouncedQuery;
+  const idsKey = source.kind === 'favorites' ? source.ids.join(',') : '';
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(query), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
+    if (!showFilters || source.kind === 'favorites') return;
+    let cancelled = false;
+    void fetchCatalogGenres(source.kind)
+      .then((names) => {
+        if (!cancelled) setGenreNames(names);
+      })
+      .catch(() => {
+        if (!cancelled) setGenreNames([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showFilters, source.kind]);
+
+  const queryKey = `${source.kind}|${idsKey}|${debouncedQuery}|${filter.filterKey}`;
+
+  useEffect(() => {
+    const token = ++tokenRef.current;
+    if (source.kind === 'favorites' && source.ids.length === 0) {
+      setItems([]);
+      setTotal(0);
+      setPageStatus('ready');
+      return;
+    }
+    setPageStatus('loading');
+    loadingRef.current = true;
+    void fetchCatalogPage(pageQuery(sourceRef.current, metaRef.current, debouncedQuery, 0))
+      .then((page) => {
+        if (token !== tokenRef.current) return;
+        setItems(page.items);
+        setTotal(page.total);
+        setPageStatus('ready');
+      })
+      .catch(() => {
+        if (token !== tokenRef.current) return;
+        setItems([]);
+        setTotal(0);
+        setPageStatus('error');
+      })
+      .finally(() => {
+        if (token === tokenRef.current) loadingRef.current = false;
+      });
+  }, [queryKey, debouncedQuery, source.kind, idsKey]);
+
+  const reload = useCallback(() => {
+    const token = ++tokenRef.current;
+    if (source.kind === 'favorites' && source.ids.length === 0) {
+      setItems([]);
+      setTotal(0);
+      setPageStatus('ready');
+      return;
+    }
+    setPageStatus(itemsRef.current.length > 0 ? 'ready' : 'loading');
+    loadingRef.current = true;
+    void fetchCatalogPage(pageQuery(sourceRef.current, metaRef.current, queryTextRef.current, 0))
+      .then((page) => {
+        if (token !== tokenRef.current) return;
+        setItems(page.items);
+        setTotal(page.total);
+        setPageStatus('ready');
+      })
+      .catch(() => {
+        if (token !== tokenRef.current) return;
+        if (itemsRef.current.length === 0) setPageStatus('error');
+      })
+      .finally(() => {
+        if (token === tokenRef.current) loadingRef.current = false;
+      });
+  }, [source.kind, idsKey]);
+
+  const loadMore = useCallback(() => {
+    if (loadingRef.current) return;
+    const offset = itemsRef.current.length;
+    if (offset === 0 || offset >= total) return;
+    const token = tokenRef.current;
+    loadingRef.current = true;
+    void fetchCatalogPage(pageQuery(sourceRef.current, metaRef.current, queryTextRef.current, offset))
+      .then((page) => {
+        if (token !== tokenRef.current) return;
+        setItems((prev) => (prev.length === offset ? [...prev, ...page.items] : prev));
+        setTotal(page.total);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (token === tokenRef.current) loadingRef.current = false;
+      });
+  }, [total]);
+
+  return {
+    ...filter,
+    items,
+    total,
+    pageStatus,
+    reload,
+    loadMore,
   };
 }

@@ -36,33 +36,42 @@ async function post(path: string, body: unknown, token?: string): Promise<unknow
 
 type ApiResult = { ok: boolean; status: number; payload: unknown };
 
-export async function requestOtp(phone: string): Promise<boolean> {
+export type PasswordAuthResult =
+  | { status: 'ok'; tokens: AuthTokens }
+  | { status: 'exists' }
+  | { status: 'locked' }
+  | { status: 'invalid' }
+  | { status: 'failed' };
+
+function passwordResult(result: ApiResult): PasswordAuthResult {
+  if (result.ok) {
+    const tokens = asTokens(result.payload);
+    if (tokens) return { status: 'ok', tokens };
+  }
+  const error =
+    result.payload && typeof result.payload === 'object'
+      ? (result.payload as { error?: string }).error
+      : '';
+  if (error === 'exists') return { status: 'exists' };
+  if (error === 'locked' || result.status === 429) return { status: 'locked' };
+  return { status: 'invalid' };
+}
+
+export async function registerAccount(email: string, password: string): Promise<PasswordAuthResult> {
   try {
-    const result = (await post('/api/auth/otp', { phone })) as ApiResult;
-    return result.ok;
+    const result = (await post('/api/auth/register', { email, password })) as ApiResult;
+    return passwordResult(result);
   } catch {
-    return false;
+    return { status: 'failed' };
   }
 }
 
-export async function verifyOtp(
-  phone: string,
-  code: string,
-): Promise<{ status: 'ok'; tokens: AuthTokens } | { status: 'locked' } | { status: 'invalid' }> {
+export async function loginAccount(email: string, password: string): Promise<PasswordAuthResult> {
   try {
-    const result = (await post('/api/auth/verify', { phone, code })) as ApiResult;
-    if (result.ok) {
-      const tokens = asTokens(result.payload);
-      if (tokens) return { status: 'ok', tokens };
-    }
-    const error =
-      result.payload && typeof result.payload === 'object'
-        ? (result.payload as { error?: string }).error
-        : '';
-    if (error === 'locked') return { status: 'locked' };
-    return { status: 'invalid' };
+    const result = (await post('/api/auth/login', { email, password })) as ApiResult;
+    return passwordResult(result);
   } catch {
-    return { status: 'invalid' };
+    return { status: 'failed' };
   }
 }
 

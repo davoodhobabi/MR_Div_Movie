@@ -2,23 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, useWindowDimensions } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { strings } from '../constants/strings';
-import { pollDevice, requestOtp, startDevice, verifyOtp } from '../lib/auth/api';
+import { loginAccount, pollDevice, registerAccount, startDevice } from '../lib/auth/api';
 import { pairPageUrl } from '../lib/auth/pair';
 import { useLayout } from '../lib/layout';
-import type { LoginGateState } from './LoginGate.type';
+import type { LoginGateState, LoginMode } from './LoginGate.type';
 
 const SHEET_OFFSET = 520;
 
-function digits(value: string): string {
-  return value
-    .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
-    .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
-    .replace(/\D/g, '');
-}
-
-function phoneReady(value: string): boolean {
-  const phone = digits(value);
-  return /^09\d{9}$/.test(phone) || /^9\d{9}$/.test(phone) || /^989\d{9}$/.test(phone) || /^00989\d{9}$/.test(phone);
+function emailReady(value: string): boolean {
+  const email = value.trim().toLowerCase();
+  return /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email);
 }
 
 function useSheetMotion(open: boolean) {
@@ -88,13 +81,12 @@ export function useLoginGate(): LoginGateState {
   const { width } = useWindowDimensions();
   const { isDesktop, isTv } = useLayout();
   const split = isDesktop || isTv;
-  const [phone, setPhone] = useState('');
-  const [code, setCode] = useState('');
-  const [phase, setPhase] = useState<LoginGateState['phase']>('phone');
+  const [mode, setMode] = useState<LoginMode>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
-  const [resendAt, setResendAt] = useState(0);
-  const [now, setNow] = useState(Date.now());
   const [pairCode, setPairCode] = useState('');
   const [pairUrl, setPairUrl] = useState('');
   const [easyOpen, setEasyOpen] = useState(false);
@@ -103,12 +95,6 @@ export function useLoginGate(): LoginGateState {
   useEffect(() => {
     if (split) setEasyOpen(false);
   }, [split]);
-
-  useEffect(() => {
-    if (phase !== 'code') return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [phase]);
 
   useEffect(() => {
     let stopped = false;
@@ -149,60 +135,57 @@ export function useLoginGate(): LoginGateState {
     };
   }, [signIn]);
 
-  const sendCode = () => {
+  const submit = () => {
     if (sending) return;
-    if (!phoneReady(phone)) {
-      setError(strings.loginInvalidPhone);
+    if (!emailReady(email)) {
+      setError(strings.loginInvalidEmail);
+      return;
+    }
+    if (password.length < 8) {
+      setError(strings.loginShortPassword);
+      return;
+    }
+    if (mode === 'register' && password !== confirm) {
+      setError(strings.loginMismatch);
       return;
     }
     setSending(true);
     setError('');
-    void requestOtp(phone).then((ok) => {
-      setSending(false);
-      if (!ok) {
-        setError(strings.loginFailed);
-        return;
-      }
-      setPhase('code');
-      setResendAt(Date.now() + 60_000);
-      setNow(Date.now());
-    });
-  };
-
-  const verifyCode = () => {
-    if (sending) return;
-    const next = digits(code);
-    if (!/^\d{5}$/.test(next)) {
-      setError(strings.loginInvalidCode);
-      return;
-    }
-    setSending(true);
-    setError('');
-    void verifyOtp(phone, next).then(async (result) => {
+    const request =
+      mode === 'register'
+        ? registerAccount(email.trim(), password)
+        : loginAccount(email.trim(), password);
+    void request.then(async (result) => {
       setSending(false);
       if (result.status === 'ok') {
         await signIn(result.tokens);
         return;
       }
-      setError(result.status === 'locked' ? strings.loginLocked : strings.loginInvalidCode);
+      if (result.status === 'exists') {
+        setError(strings.loginExists);
+        return;
+      }
+      if (result.status === 'locked') {
+        setError(strings.loginLocked);
+        return;
+      }
+      if (result.status === 'failed') {
+        setError(strings.loginFailed);
+        return;
+      }
+      setError(mode === 'register' ? strings.loginFailed : strings.loginInvalidAuth);
     });
-  };
-
-  const changePhone = () => {
-    setPhase('phone');
-    setCode('');
-    setError('');
   };
 
   const qrSize = split ? Math.min(isTv ? 360 : 300, Math.max(220, Math.floor(width / 2) - 160)) : 240;
 
   return {
-    phone,
-    code,
-    phase,
+    mode,
+    email,
+    password,
+    confirm,
     error,
     sending,
-    resendIn: Math.max(0, Math.ceil((resendAt - now) / 1000)),
     pairUrl,
     pairCode,
     split,
@@ -213,10 +196,28 @@ export function useLoginGate(): LoginGateState {
     sheetMounted: sheet.mounted,
     sheetBackdropStyle: sheet.backdropStyle,
     sheetStyle: sheet.sheetStyle,
-    setPhone,
-    setCode,
-    sendCode,
-    verifyCode,
-    changePhone,
+    setEmail: (value: string) => {
+      setError('');
+      setEmail(value);
+    },
+    setPassword: (value: string) => {
+      setError('');
+      setPassword(value);
+    },
+    setConfirm: (value: string) => {
+      setError('');
+      setConfirm(value);
+    },
+    submit,
+    showRegister: () => {
+      setMode('register');
+      setConfirm('');
+      setError('');
+    },
+    showLogin: () => {
+      setMode('login');
+      setConfirm('');
+      setError('');
+    },
   };
 }

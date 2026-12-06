@@ -81,7 +81,8 @@ failed = []
 for dirpath, dirnames, filenames in os.walk(local):
     rel = os.path.relpath(dirpath, local)
     parts = [] if rel == "." else rel.split(os.sep)
-    if "vendor" in parts or "private" in parts:
+    dirnames[:] = [d for d in dirnames if d not in ("vendor", "private", "node_modules")]
+    if "vendor" in parts or "private" in parts or "node_modules" in parts:
         continue
     remote = remote_root if rel == "." else f"{remote_root.rstrip('/')}/{rel.replace(os.sep, '/')}"
     ensure_dir(remote)
@@ -139,6 +140,39 @@ for dirpath, name, remote, label in list(failed):
         failed = [item for item in failed if item[3] != label]
     except Exception as err:
         print("still-failed", label, err)
+
+def is_sqlite_name(name):
+    base = name.replace("\\\\", "/").rstrip("/").split("/")[-1]
+    if base in (".", "..", ""):
+        return False
+    lower = base.lower()
+    return ".sqlite" in lower or base == "migrate-sqlite-to-mysql.cjs"
+
+def delete_sqlite(ftp, directory):
+    try:
+        ftp.cwd(directory)
+    except Exception as err:
+        print("skip-dir", directory, err)
+        return
+    try:
+        names = ftp.nlst()
+    except Exception as err:
+        print("skip-list", directory, err)
+        return
+    for raw in names:
+        base = raw.replace("\\\\", "/").rstrip("/").split("/")[-1]
+        if not is_sqlite_name(base):
+            continue
+        try:
+            ftp.delete(base)
+            print("delete", directory.rstrip("/") + "/" + base)
+        except Exception as err:
+            print("delete-fail", base, err)
+
+parts = [p for p in remote_root.strip("/").split("/") if p]
+private_dir = "/private" if len(parts) <= 1 else "/" + "/".join(parts[:-1]) + "/private"
+delete_sqlite(ftp, remote_root)
+delete_sqlite(ftp, private_dir)
 
 ftp.quit()
 print(f"uploaded {uploaded} files")

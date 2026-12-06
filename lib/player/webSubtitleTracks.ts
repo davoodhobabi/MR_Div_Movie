@@ -62,12 +62,30 @@ function ensureCueStyle() {
   style.id = STYLE_ID;
   style.textContent = `
 video::cue {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  color: transparent !important;
+  background: transparent !important;
+}
+[data-dmovie-sub-overlay] {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  padding: 0 8%;
+  box-sizing: border-box;
+}
+[data-dmovie-sub-overlay] span {
   color: #f5f7fb;
   background-color: rgba(0, 0, 0, 0.58);
   font-family: Tahoma, "Vazirmatn", "Segoe UI", sans-serif;
   font-size: 1.05em;
   line-height: 1.35;
   white-space: pre-line;
+  text-align: center;
 }
 `;
   document.head.appendChild(style);
@@ -345,10 +363,163 @@ function revokeBlobSrc(el: HTMLTrackElement) {
   if (src && src.startsWith('blob:')) URL.revokeObjectURL(src);
 }
 
+const OVERLAY_ATTR = 'data-dmovie-sub-overlay';
+const subtitleClocks = new WeakMap<HTMLVideoElement, () => void>();
+const subtitlePainters = new WeakMap<HTMLVideoElement, () => void>();
+const subtitleLifts = new WeakMap<HTMLVideoElement, number | null>();
+const subtitleOverlays = new WeakMap<HTMLVideoElement, HTMLDivElement>();
+
+function activeTrackElement(video: HTMLVideoElement) {
+  const activeId = chosenSubtitleId(video, null);
+  if (!activeId) return null;
+  const nodes = video.querySelectorAll(`track[${TRACK_ATTR}]`);
+  for (let index = 0; index < nodes.length; index += 1) {
+    const el = nodes[index] as HTMLTrackElement;
+    if (el.getAttribute(TRACK_ATTR) === activeId) return el;
+  }
+  return null;
+}
+
+function cueTextAt(video: HTMLVideoElement, time: number) {
+  const cues = activeTrackElement(video)?.track?.cues;
+  if (!cues || !Number.isFinite(time)) return '';
+  const lines: string[] = [];
+  for (let index = 0; index < cues.length; index += 1) {
+    const cue = cues[index] as VTTCue | undefined;
+    if (!cue || time < cue.startTime || time >= cue.endTime) continue;
+    const text = cue.text?.trim();
+    if (text) lines.push(text);
+  }
+  return lines.join('\n');
+}
+
+function ensureOverlay(video: HTMLVideoElement) {
+  const parent = video.parentElement;
+  if (!parent) return null;
+  if (getComputedStyle(parent).position === 'static') parent.style.position = 'relative';
+  let overlay = subtitleOverlays.get(video) ?? null;
+  if (overlay && overlay.parentElement !== parent) {
+    overlay.remove();
+    overlay = null;
+  }
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.setAttribute(OVERLAY_ATTR, '1');
+    overlay.appendChild(document.createElement('span'));
+    subtitleOverlays.set(video, overlay);
+  }
+  if (overlay.parentElement !== parent || parent.lastElementChild !== overlay) {
+    parent.appendChild(overlay);
+  }
+  const lift = subtitleLifts.get(video);
+  overlay.style.bottom = lift == null ? '28px' : `${lift}px`;
+  const fontSize = getComputedStyle(video).fontSize;
+  if (fontSize) overlay.style.fontSize = fontSize;
+  return overlay;
+}
+
+function paintSubtitle(video: HTMLVideoElement, time: number, visible: boolean) {
+  const overlay = ensureOverlay(video);
+  if (!overlay) return;
+  const span = overlay.querySelector('span');
+  const text = visible ? cueTextAt(video, time) : '';
+  if (!text) {
+    overlay.style.display = 'none';
+    if (span) span.textContent = '';
+    return;
+  }
+  overlay.style.display = 'flex';
+  if (span && span.textContent !== text) span.textContent = text;
+}
+
+function bindSubtitleClock(video: HTMLVideoElement) {
+  subtitleClocks.get(video)?.();
+  let presented = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+  let frameId = 0;
+  let stopped = false;
+
+  const acceptPresented = (mediaTime: number) => {
+    const current = video.currentTime;
+    if (!Number.isFinite(mediaTime) || !Number.isFinite(current)) return;
+    if (mediaTime < 8 && current > mediaTime + 8) return;
+    presented = mediaTime;
+  };
+
+  const paint = () => {
+    if (stopped) return;
+    const visible =
+      !video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+    paintSubtitle(video, presented, visible);
+  };
+
+  const onSeeking = () => {
+    presented = Number.isFinite(video.currentTime) ? video.currentTime : presented;
+    paint();
+  };
+
+  const onFrame = (_now: number, meta: VideoFrameCallbackMetadata) => {
+    if (stopped) return;
+    acceptPresented(meta.mediaTime);
+    paint();
+    frameId = video.requestVideoFrameCallback(onFrame);
+  };
+
+  video.addEventListener('seeking', onSeeking);
+  video.addEventListener('seeked', onSeeking);
+  video.addEventListener('emptied', onSeeking);
+  video.addEventListener('waiting', paint);
+  video.addEventListener('playing', paint);
+  video.addEventListener('timeupdate', paint);
+  subtitlePainters.set(video, paint);
+  if (typeof video.requestVideoFrameCallback === 'function') {
+    frameId = video.requestVideoFrameCallback(onFrame);
+  }
+  paint();
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    video.removeEventListener('seeking', onSeeking);
+    video.removeEventListener('seeked', onSeeking);
+    video.removeEventListener('emptied', onSeeking);
+    video.removeEventListener('waiting', paint);
+    video.removeEventListener('playing', paint);
+    video.removeEventListener('timeupdate', paint);
+    if (frameId) video.cancelVideoFrameCallback(frameId);
+    subtitlePainters.delete(video);
+    paintSubtitle(video, 0, false);
+  };
+  subtitleClocks.set(video, stop);
+}
+
+function removeOverlay(video: HTMLVideoElement) {
+  subtitleOverlays.get(video)?.remove();
+  subtitleOverlays.delete(video);
+}
+
 function clearTracks(video: HTMLVideoElement) {
+  subtitleClocks.get(video)?.();
+  subtitleClocks.delete(video);
+  for (let index = 0; index < video.textTracks.length; index += 1) {
+    const track = video.textTracks[index];
+    if (track) track.mode = 'disabled';
+  }
   video.querySelectorAll(`track[${TRACK_ATTR}]`).forEach((node) => {
     revokeBlobSrc(node as HTMLTrackElement);
     node.remove();
+  });
+  removeOverlay(video);
+}
+
+export function silenceWebSubtitles(video: HTMLVideoElement) {
+  for (let index = 0; index < video.textTracks.length; index += 1) {
+    const track = video.textTracks[index];
+    if (track) track.mode = 'disabled';
+  }
+  subtitlePainters.get(video)?.();
+  requestAnimationFrame(() => {
+    applyTrackModes(video, null);
+    subtitlePainters.get(video)?.();
   });
 }
 
@@ -389,8 +560,9 @@ function applyTrackModes(
   nodes.forEach((el) => {
     if (!el.track) return;
     const show = activeId != null && el.getAttribute(TRACK_ATTR) === activeId;
-    el.track.mode = show ? 'showing' : 'disabled';
+    el.track.mode = show ? 'hidden' : 'disabled';
   });
+  subtitlePainters.get(video)?.();
 }
 
 export type WebSubtitleOption = { id: string; label: string };
@@ -406,7 +578,7 @@ export function readWebSubtitles(video: HTMLVideoElement): {
     id: el.getAttribute(TRACK_ATTR) || `sub-${index}`,
     label: el.label || `زیرنویس ${(index + 1).toLocaleString('fa-IR')}`,
   }));
-  const active = nodes.find((el) => el.track?.mode === 'showing');
+  const active = nodes.find((el) => el.track?.mode === 'hidden' || el.track?.mode === 'showing');
   return {
     options,
     activeId: active?.getAttribute(TRACK_ATTR) ?? null,
@@ -421,58 +593,12 @@ export function selectWebSubtitle(
   applyTrackModes(video, null);
 }
 
-type SavedCuePlace = {
-  line: number;
-  snapToLines: boolean;
-  lineAlign: VTTCue['lineAlign'];
-};
-
-const savedCuePlace = new WeakMap<VTTCue, SavedCuePlace>();
-const movedCues = new Set<VTTCue>();
-
 /** Keep the active subtitle above the control bar. `liftPx` is the bar's height inside the video. */
 export function placeWebSubtitles(video: HTMLVideoElement, liftPx: number | null) {
-  if (liftPx == null) {
-    for (const cue of movedCues) {
-      const saved = savedCuePlace.get(cue);
-      if (!saved) continue;
-      try {
-        cue.snapToLines = saved.snapToLines;
-        cue.lineAlign = saved.lineAlign;
-        cue.line = saved.line;
-      } catch {
-        // A browser may reject cue edits.
-      }
-    }
-    movedCues.clear();
-    return;
-  }
-
-  const height = video.getBoundingClientRect().height || video.clientHeight || 1;
-  const line = Math.max(12, Math.min(86, ((height - liftPx) / height) * 100));
-  for (let index = 0; index < video.textTracks.length; index += 1) {
-    const cues = video.textTracks[index]?.activeCues;
-    if (!cues) continue;
-    for (let cueIndex = 0; cueIndex < cues.length; cueIndex += 1) {
-      const cue = cues[cueIndex] as VTTCue;
-      if (!cue || !('line' in cue)) continue;
-      if (!savedCuePlace.has(cue)) {
-        savedCuePlace.set(cue, {
-          line: cue.line,
-          snapToLines: cue.snapToLines,
-          lineAlign: cue.lineAlign,
-        });
-      }
-      try {
-        cue.snapToLines = false;
-        cue.lineAlign = 'end';
-        cue.line = line;
-        movedCues.add(cue);
-      } catch {
-        // Ignore cues the browser will not reposition.
-      }
-    }
-  }
+  subtitleLifts.set(video, liftPx);
+  const overlay = subtitleOverlays.get(video);
+  if (!overlay) return;
+  overlay.style.bottom = liftPx == null ? '28px' : `${liftPx}px`;
 }
 
 function attachTracks(video: HTMLVideoElement, tracks: ExtractedSubtitleTrack[]) {
@@ -490,7 +616,6 @@ function attachTracks(video: HTMLVideoElement, tracks: ExtractedSubtitleTrack[])
     el.srclang = track.language || 'fa';
     el.label = track.label;
     el.src = blobUrlFor(track.vtt);
-    if (track.id === preferredId) el.default = true;
     video.appendChild(el);
   }
   const reveal = () => applyTrackModes(video, preferredId);
@@ -500,6 +625,7 @@ function attachTracks(video: HTMLVideoElement, tracks: ExtractedSubtitleTrack[])
   });
   reveal();
   requestAnimationFrame(reveal);
+  bindSubtitleClock(video);
 }
 
 function isMkvUrl(url: string) {

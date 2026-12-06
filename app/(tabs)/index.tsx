@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useIsFocused } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View, ActivityIndicator, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFloatingTabBarPadding } from '../../lib/tabBarInset';
@@ -10,6 +10,7 @@ import { FreshCarousel } from '../../components/FreshCarousel';
 import { HomeCarousel } from '../../components/HomeCarousel';
 import { HomeTitleCard } from '../../components/HomeTitleCard';
 import { SupportReminderModal } from '../../components/SupportReminderModal';
+import { useContinueCards, useHomeShelves, type WatchingRow } from './index.logical';
 import { strings } from '../../constants/strings';
 import { colors, fonts, radii, spacing } from '../../constants/theme';
 import { useCatalog } from '../../context/CatalogContext';
@@ -20,27 +21,18 @@ import {
   shouldShowSupportReminder,
 } from '../../lib/supportReminder';
 import { fetchFresh, type FreshItem } from '../../lib/catalog/fresh';
-import { compareByImdbRating } from '../../lib/catalog/rating';
-import type { ContinueWatchingEntry } from '../../lib/catalog/continueWatching';
 import { isSeriesItem, type IndexedCatalogItem } from '../../lib/catalog/types';
 import { useIsTv } from '../../lib/tv';
 
 const FAVORITE_CAROUSEL_LIMIT = 5;
-
-type WatchingRow = {
-  item: IndexedCatalogItem;
-  entry: ContinueWatchingEntry;
-};
 
 export default function HomeScreen() {
   const {
     count,
     status,
     refresh,
-    movies,
-    series,
-    favorites,
-    continueWatching,
+    favoriteIds,
+    continueEntries,
     dismissContinueWatching,
     isFavorite,
     toggleFavorite,
@@ -59,24 +51,11 @@ export default function HomeScreen() {
         ? 8
         : FAVORITE_CAROUSEL_LIMIT;
   const shelfLimit = isTv ? 8 : isDesktop ? 20 : isTablet ? 16 : 12;
-  const favoriteCards = favorites.slice(0, favoriteLimit);
-  const watchingCards = continueWatching.slice(0, isTv ? 6 : isDesktop ? 12 : 8);
-  const movies2026 = useMemo(
-    () =>
-      movies
-        .filter((item) => item.year === 2026)
-        .sort(compareByImdbRating)
-        .slice(0, shelfLimit),
-    [movies, shelfLimit],
-  );
-  const topMovies = useMemo(
-    () => [...movies].sort(compareByImdbRating).slice(0, shelfLimit),
-    [movies, shelfLimit],
-  );
-  const topSeries = useMemo(
-    () => [...series].sort(compareByImdbRating).slice(0, shelfLimit),
-    [series, shelfLimit],
-  );
+  const watchingLimit = isTv ? 6 : isDesktop ? 12 : 8;
+  const shelves = useHomeShelves(favoriteIds, shelfLimit, favoriteLimit);
+  const watchingCards = useContinueCards(continueEntries, watchingLimit);
+  const { movies2026, topMovies, topSeries } = shelves;
+  const favoriteCards = shelves.favorites;
   const tagline =
     status === 'loading' && count === 0
       ? strings.catalogLoading
@@ -136,6 +115,7 @@ export default function HomeScreen() {
         item={item}
         width={posterWidth}
         active={active}
+        genreTags
         favorited={isFavorite(item.imdbId)}
         onToggleFavorite={() => toggleFavorite(item.imdbId)}
         onPress={() => openTitle(item)}
@@ -150,12 +130,14 @@ export default function HomeScreen() {
         item={item}
         width={posterWidth}
         active={active}
+        genreTags
         variant="favorite"
         favorited
+        onToggleFavorite={() => toggleFavorite(item.imdbId)}
         onPress={() => openTitle(item)}
       />
     ),
-    [openTitle, posterWidth],
+    [openTitle, posterWidth, toggleFavorite],
   );
 
   const watchingKey = useCallback(
@@ -183,6 +165,7 @@ export default function HomeScreen() {
           item={item}
           width={posterWidth}
           active={active}
+          genreTags
           variant="watching"
           progress={ratio}
           subtitle={
