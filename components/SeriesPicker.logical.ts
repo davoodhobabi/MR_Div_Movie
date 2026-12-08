@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { fetchFolderListing } from '../lib/catalog/fetchFolderListing';
 import type {
   FolderEpisode,
   SeriesQualityOption,
@@ -80,14 +79,6 @@ export function nextSeasonQuality(
   );
 }
 
-function sameOption(a: SeriesQualityOption, b: SeriesQualityOption): boolean {
-  return (
-    a.edition === b.edition &&
-    a.quality === b.quality &&
-    folderKey(a.folderUrl) === folderKey(b.folderUrl)
-  );
-}
-
 export function useSeriesPicker(
   seasons: SeriesSeason[],
   activeEpisodeUrl: string | null,
@@ -99,7 +90,6 @@ export function useSeriesPicker(
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
-  const cacheRef = useRef<Map<string, FolderEpisode[]>>(new Map());
   const pinned = useRef(false);
   const followedUrl = useRef<string | null>(null);
 
@@ -136,78 +126,11 @@ export function useSeriesPicker(
 
   useEffect(() => {
     if (!quality?.folderUrl) return;
-
-    let cancelled = false;
-    const folderUrl = quality.folderUrl;
-    if (reloadToken === 0) {
-      const stored = quality.episodes;
-      const cached =
-        stored && stored.length > 0 ? stored : cacheRef.current.get(folderUrl);
-      if (cached && cached.length > 0) {
-        cacheRef.current.set(folderUrl, cached);
-        setEpisodes(cached);
-        setError(null);
-        setLoading(false);
-        return;
-      }
-    } else {
-      cacheRef.current.delete(folderUrl);
-    }
-
-    setLoading(true);
+    const stored = quality.episodes ?? [];
+    setEpisodes(stored);
     setError(null);
-
-    fetchFolderListing(folderUrl)
-      .then((list) => {
-        if (cancelled) return;
-        cacheRef.current.set(folderUrl, list);
-        setEpisodes(list);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        const code = err instanceof Error ? err.message : 'UNKNOWN';
-        setError(code);
-        setEpisodes([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
+    setLoading(false);
   }, [quality, reloadToken]);
-
-  useEffect(() => {
-    if (!selectedSeason || !quality) return;
-    let cancelled = false;
-    const pending = selectedSeason.options.filter((option) => {
-      if (sameOption(option, quality)) return false;
-      if (option.episodes && option.episodes.length > 0) {
-        cacheRef.current.set(option.folderUrl, option.episodes);
-        return false;
-      }
-      return !cacheRef.current.has(option.folderUrl);
-    });
-
-    void (async () => {
-      for (const option of pending) {
-        if (cancelled) return;
-        try {
-          const list = await fetchFolderListing(option.folderUrl);
-          if (!cancelled && list.length > 0) {
-            cacheRef.current.set(option.folderUrl, list);
-          }
-        } catch {
-          // The visible list already loaded. A later tap can retry this quality.
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedSeason, quality]);
 
   const selectSeason = (season: number) => {
     const nextSeason = seasons.find((entry) => entry.season === season);
@@ -235,7 +158,6 @@ export function useSeriesPicker(
 
   const retryEpisodes = () => {
     if (!quality) return;
-    cacheRef.current.delete(quality.folderUrl);
     setReloadToken((value) => value + 1);
   };
 

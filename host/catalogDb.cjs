@@ -45,6 +45,7 @@ const SCHEMA = `
     director_json LONGTEXT,
     cast_json LONGTEXT,
     poster_path VARCHAR(512),
+    poster_url VARCHAR(2048),
     backdrop_path VARCHAR(512),
     fetched_at BIGINT,
     status VARCHAR(32) NOT NULL,
@@ -68,6 +69,7 @@ const SCHEMA = `
     name VARCHAR(512) PRIMARY KEY NOT NULL,
     tmdb_id INT,
     profile_path VARCHAR(512),
+    photo_url VARCHAR(2048),
     biography LONGTEXT,
     fetched_at BIGINT
   );
@@ -89,6 +91,14 @@ function openCatalogDb() {
   }
   if (!names.has('original_language')) {
     db.exec('ALTER TABLE title_meta ADD COLUMN original_language VARCHAR(16)');
+  }
+  if (!names.has('poster_url')) {
+    db.exec('ALTER TABLE title_meta ADD COLUMN poster_url VARCHAR(2048)');
+  }
+  const peopleColumns = db.prepare('PRAGMA table_info(people)').all();
+  const peopleNames = new Set(peopleColumns.map((column) => String(column.name).toLowerCase()));
+  if (!peopleNames.has('photo_url')) {
+    db.exec('ALTER TABLE people ADD COLUMN photo_url VARCHAR(2048)');
   }
   const itemColumns = db.prepare('PRAGMA table_info(items)').all();
   const itemNames = new Set(itemColumns.map((column) => String(column.name).toLowerCase()));
@@ -207,12 +217,10 @@ function acquireCatalogLock() {
   };
   process.on('exit', release);
   process.on('SIGINT', () => {
-    release();
-    process.exit(130);
+    console.log('[catalog-lock] ignored SIGINT');
   });
   process.on('SIGTERM', () => {
-    release();
-    process.exit(143);
+    console.log('[catalog-lock] ignored SIGTERM');
   });
   return release;
 }

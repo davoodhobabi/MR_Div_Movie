@@ -171,7 +171,7 @@ function fileNameOf(url: string) {
 
 function isCatalogHost(url: string) {
   try {
-    return /^dls\d*\.(?:aparatchi-dlcenter|irankala-dlhost-th)\.top$/i.test(
+    return /^dls\d*\.(?:aparatchi-dlcenter|irankala-dlhost-th|fardadkhodro-host)\.top$/i.test(
       new URL(url).hostname,
     );
   } catch {

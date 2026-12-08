@@ -138,7 +138,9 @@ export function SeriesPicker({
         ) : (
           <View style={styles.episodeList}>
             <Text style={styles.episodeCountLabel}>
-              {strings.episodeCount(episodes.length)}
+              {strings.episodeCount(
+                episodes.length > 0 ? episodes.length : quality?.episodeCount ?? 0,
+              )}
             </Text>
             {episodes.map((episode, index) => {
               const active = activeEpisodeUrl === episode.url;

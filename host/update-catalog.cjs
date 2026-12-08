@@ -43,24 +43,35 @@ const {
 } = require('./catalogDb.cjs');
 const { parseArchiveJs } = require('./parseArchive.cjs');
 const { crawlEpisodes } = require('./crawlEpisodes.cjs');
+const { fillPosterUrls } = require('./posterUrls.cjs');
+const { refreshStoredPeople } = require('./personApi.cjs');
 const {
   fillPersianPlots,
   localizePeopleCredits,
 } = require('./persianEnrich.cjs');
 
-const ARCHIVE_URL =
-  'https://dls6.irankala-dlhost-th.top/DonyayeSerial/10_thous.js';
-const ARCHIVE_BASE = 'https://dls6.irankala-dlhost-th.top/';
+const ARCHIVE_URLS = [
+  'https://dls6.fardadkhodro-host.top/DonyayeSerial/10_thous.js',
+  'https://dls6.aparatchi-dlcenter.top/DonyayeSerial/10_thous.js',
+  'https://dls6.irankala-dlhost-th.top/DonyayeSerial/10_thous.js',
+];
+const ARCHIVE_BASE = 'https://dls6.fardadkhodro-host.top/';
 const STALE_MS = 7 * 24 * 60 * 60 * 1000;
 const RATE_MAX = 35;
 const RATE_WINDOW_MS = 10_000;
 const PERSIAN_RE = /[\u0600-\u06FF]/;
 const IMDB_RE = /^tt\d{5,}$/i;
 const KNOWN_VIDEO_HOST =
-  /^(?:dls\d*\.(?:aparatchi-dlcenter|irankala-dlhost-th)\.top|.+\.hashuresport\.com)$/i;
+  /^(?:dls\d*\.(?:aparatchi-dlcenter|irankala-dlhost-th|fardadkhodro-host)\.top|.+\.hashuresport\.com)$/i;
 
 function log(...args) {
-  console.log(`[update-catalog ${new Date().toISOString()}]`, ...args);
+  const line = `[update-catalog ${new Date().toISOString()}] ${args.map((item) => String(item)).join(' ')}`;
+  try {
+    fs.appendFileSync(path.join(__dirname, 'catalog-update.log'), `${line}\n`);
+  } catch {
+    // the console line below still records it when stdout is a terminal
+  }
+  console.log(line);
 }
 
 function sleep(ms) {
@@ -539,8 +550,11 @@ async function enrichTmdb(db, auth, limit) {
   let ok = 0;
   let missing = 0;
   let failed = 0;
+  let streak = 0;
+  const done = [];
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
+    done.push(row.imdbId);
     try {
       const meta = await fetchTmdb(row.imdbId, row.type === 'series', auth);
       save.run(
@@ -563,15 +577,27 @@ async function enrichTmdb(db, auth, limit) {
       );
       if (meta.status === 'ok') ok += 1;
       else missing += 1;
+      streak = 0;
     } catch (err) {
       failed += 1;
-      log('tmdb fail', row.imdbId, err instanceof Error ? err.message : String(err));
+      streak += 1;
+      const cause = err && err.cause ? err.cause.code || err.cause.message || '' : '';
+      log(
+        'tmdb fail',
+        row.imdbId,
+        err instanceof Error ? err.message : String(err),
+        cause,
+      );
+      if (streak >= 12) {
+        log('metadata paused', 'TMDB unreachable', `fail=${failed}`);
+        break;
+      }
     }
     if ((i + 1) % 50 === 0 || i + 1 === rows.length) {
       log('metadata', `${i + 1}/${rows.length}`, `ok=${ok}`, `missing=${missing}`, `fail=${failed}`);
     }
   }
-  return rows.map((row) => row.imdbId);
+  return done;
 }
 
 async function fillAnimeLanguages(db, auth) {
@@ -627,12 +653,39 @@ async function loadArchiveText() {
     log('reading', sourceFile);
     return fs.readFileSync(sourceFile, 'utf8');
   }
-  const url = process.env.CATALOG_URL || ARCHIVE_URL;
-  log('downloading', url);
-  return download(url);
+  const urls = process.env.CATALOG_URL ? [process.env.CATALOG_URL] : ARCHIVE_URLS;
+  let lastError = null;
+  for (const url of urls) {
+    log('downloading', url);
+    try {
+      return await download(url);
+    } catch (err) {
+      lastError = err;
+      log('download failed', url, err instanceof Error ? err.message : String(err));
+    }
+  }
+  throw lastError || new Error('ARCHIVE_DOWNLOAD_FAILED');
+}
+
+async function storeRemoteUrls(db, since) {
+  await fillPosterUrls(db, since);
+  await refreshStoredPeople(db);
 }
 
 async function main() {
+  const note = (kind) => {
+    try {
+      fs.appendFileSync(
+        path.join(__dirname, 'catalog-update.log'),
+        `[update-catalog] ${kind} ${new Date().toISOString()}\n`,
+      );
+    } catch {
+      // ignore a log write failure during shutdown
+    }
+  };
+  process.on('SIGTERM', () => note('SIGTERM'));
+  process.on('SIGINT', () => note('SIGINT'));
+  const runStarted = new Date().toISOString();
   const episodesOnly = process.argv.includes('--episodes-only');
   const metadataOnly = process.argv.includes('--metadata-only');
   const persianOnly = process.argv.includes('--persian-only');
@@ -654,6 +707,7 @@ async function main() {
     const db = openCatalogDb();
     await fillPersianPlots(db, null);
     await localizePeopleCredits(db, null);
+    await storeRemoteUrls(db, runStarted);
     bumpRevision(db);
     db.close();
     log('done');
@@ -668,15 +722,18 @@ async function main() {
     const db = openCatalogDb();
     const auth = tmdbAuth();
     if (!auth) {
-      log('TMDB_API_KEY missing; nothing to do');
+      log('TMDB_API_KEY missing; metadata skipped');
+      await storeRemoteUrls(db, runStarted);
+      bumpRevision(db);
       db.close();
-      process.exit(1);
+      return;
     }
     const touched = await enrichTmdb(db, auth, Number.isFinite(limit) ? limit : 0);
     if (!skipWikipedia) {
       await fillPersianPlots(db, null);
       await localizePeopleCredits(db, touched.length ? touched : null);
     }
+    await storeRemoteUrls(db, runStarted);
     bumpRevision(db);
     db.close();
     log('done');
@@ -703,6 +760,8 @@ async function main() {
 
   if (archiveOnly) {
     log('archive-only, metadata skipped');
+    await storeRemoteUrls(db, runStarted);
+    bumpRevision(db);
     db.close();
     return;
   }
@@ -710,6 +769,8 @@ async function main() {
   const auth = tmdbAuth();
   if (!auth) {
     log('TMDB_API_KEY missing; archive synced, metadata skipped');
+    await storeRemoteUrls(db, runStarted);
+    bumpRevision(db);
     db.close();
     return;
   }
@@ -720,12 +781,19 @@ async function main() {
     await fillPersianPlots(db, null);
     await localizePeopleCredits(db, touched.length ? touched : null);
   }
+  await storeRemoteUrls(db, runStarted);
   bumpRevision(db);
   db.close();
   log('done');
 }
 
 main().catch((err) => {
-  console.error('[update-catalog] FATAL', err);
+  const message = `[update-catalog] FATAL ${err instanceof Error ? err.stack || err.message : String(err)}`;
+  try {
+    fs.appendFileSync(path.join(__dirname, 'catalog-update.log'), `${message}\n`);
+  } catch {
+    // ignore a log write failure during shutdown
+  }
+  console.error(message);
   process.exit(1);
 });

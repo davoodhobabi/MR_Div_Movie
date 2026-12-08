@@ -1,7 +1,7 @@
 import { authorizedFetch } from '../auth/http';
 import type { CatalogCredit, CatalogDetails, IndexedCatalogItem } from './types';
 import type { CatalogPage, CatalogPageQuery } from './page.type';
-import { catalogApiUrl, imdbPosterProxyUrl, profileImageProxyUrl } from './webProxy';
+import { catalogApiUrl, storedMediaProxyUrl } from './webProxy';
 
 export type CatalogVersion = {
   revision: string;
@@ -41,11 +41,11 @@ function normalizeCredit(raw: unknown): CatalogCredit | null {
   return {
     name: row.name,
     character: typeof row.character === 'string' ? row.character : null,
-    profileUrl: profileImageProxyUrl(row.name),
+    profileUrl: storedMediaProxyUrl(row.profileUrl),
   };
 }
 
-function normalizeDetails(raw: unknown, imdbId: string): CatalogDetails | null {
+function normalizeDetails(raw: unknown, _imdbId: string): CatalogDetails | null {
   if (!raw || typeof raw !== 'object') return null;
   const row = raw as CatalogDetails;
   const genres = Array.isArray(row.genres)
@@ -62,7 +62,7 @@ function normalizeDetails(raw: unknown, imdbId: string): CatalogDetails | null {
     genres,
     director: normalizeCredit(row.director),
     cast,
-    backdropUrl: imdbPosterProxyUrl(imdbId),
+    backdropUrl: storedMediaProxyUrl(row.backdropUrl),
   };
 }
 
@@ -84,7 +84,7 @@ export function normalizeCatalogItem(raw: unknown): IndexedCatalogItem | null {
     searchKey: row.searchKey,
     urls: Array.isArray(row.urls) ? row.urls : [],
     seasons: Array.isArray(row.seasons) ? row.seasons : undefined,
-    posterUrl: imdbPosterProxyUrl(row.imdbId),
+    posterUrl: storedMediaProxyUrl(row.posterUrl),
     sourcesLoaded: row.sourcesLoaded === true,
     addedAt: typeof row.addedAt === 'string' ? row.addedAt : null,
     updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : null,

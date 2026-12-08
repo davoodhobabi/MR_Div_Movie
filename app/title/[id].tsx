@@ -21,7 +21,6 @@ import { strings } from '../../constants/strings';
 import { colors, fonts, radii, spacing } from '../../constants/theme';
 import { useCatalog } from '../../context/CatalogContext';
 import { GlassScreen } from '../../context/GlassContext';
-import { fetchFolderListing } from '../../lib/catalog/fetchFolderListing';
 import { usePosterUrl } from '../../lib/catalog/poster';
 import { useLayout } from '../../lib/layout';
 import { ltrProps, ltrStyle } from '../../lib/rtl';
@@ -325,30 +324,21 @@ export default function TitleScreen() {
     }
     const option = nextSeasonQuality(seasons, queue.option);
     if (!option) return;
+    const list = option.episodes ?? [];
+    const first = list[0];
+    if (!first) return;
     nextJump.current = true;
-    const stored = option.episodes;
-    const ready =
-      stored && stored.length > 0
-        ? Promise.resolve(stored)
-        : fetchFolderListing(option.folderUrl);
-    void ready
-      .then((list) => {
-        const first = list[0];
-        if (!first) return;
-        rememberQueue(list, 1, option);
-        startPlayback({
-          uri: first.url,
-          referer: option.folderUrl,
-          title: first.name,
-          edition: option.edition,
-          key: first.url,
-          episodeIndex: 1,
-          episodeCount: list.length,
-        });
-      })
-      .finally(() => {
-        nextJump.current = false;
-      });
+    rememberQueue(list, 1, option);
+    startPlayback({
+      uri: first.url,
+      referer: option.folderUrl,
+      title: first.name,
+      edition: option.edition,
+      key: first.url,
+      episodeIndex: 1,
+      episodeCount: list.length,
+    });
+    nextJump.current = false;
   };
 
   const onDownloadEpisode = (episode: FolderEpisode) => {

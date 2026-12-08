@@ -1,6 +1,6 @@
 import { authorizedFetch } from '../auth/http';
 import type { CatalogItem } from './types';
-import { catalogApiUrl, imdbPosterProxyUrl } from './webProxy';
+import { catalogApiUrl, storedMediaProxyUrl } from './webProxy';
 
 export type FreshItem = {
   imdbId: string;
@@ -28,8 +28,8 @@ function asFresh(raw: unknown): FreshItem | null {
     year: typeof row.year === 'number' ? row.year : null,
     type: typeof row.type === 'string' && row.type ? row.type : 'movie',
     imdbRating: typeof row.imdbRating === 'number' ? row.imdbRating : null,
-    posterUrl: imdbPosterProxyUrl(row.imdbId),
-    backdropUrl: imdbPosterProxyUrl(row.imdbId),
+    posterUrl: storedMediaProxyUrl(row.posterUrl),
+    backdropUrl: storedMediaProxyUrl(row.backdropUrl),
     overview: typeof row.overview === 'string' && row.overview ? row.overview : null,
     genres: Array.isArray(row.genres)
       ? row.genres.filter((genre): genre is string => typeof genre === 'string')

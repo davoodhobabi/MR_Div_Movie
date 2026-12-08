@@ -49,6 +49,7 @@ const HOST_NODE_FILES = [
   'personApi.cjs',
   'parseArchive.cjs',
   'update-catalog.cjs',
+  'posterUrls.cjs',
   'catalogSchedule.cjs',
   'authDb.cjs',
   'authTokens.cjs',

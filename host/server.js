@@ -6,6 +6,7 @@
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
+const { spawn } = require('child_process');
 
 function loadEnvFile(file) {
   if (!fs.existsSync(file)) return;
@@ -49,7 +50,7 @@ const { prepareV2 } = require('./v2Api.cjs');
 const PORT = Number(process.env.PORT || 3000);
 const DIST = path.join(__dirname, 'dist');
 const ALLOWED =
-  /^https:\/\/(dls\d*\.(?:aparatchi-dlcenter|irankala-dlhost-th)\.top|\S+\.hashuresport\.com)\//i;
+  /^https:\/\/(dls\d*\.(?:aparatchi-dlcenter|irankala-dlhost-th|fardadkhodro-host)\.top|\S+\.hashuresport\.com)\//i;
 
 /** Served from dist/downloads after the web export (public/downloads). */
 const DOWNLOAD_FILES = {
@@ -269,7 +270,69 @@ const server = http.createServer((req, res) => {
     });
 });
 
+function catalogLockPath() {
+  const configured = process.env.CATALOG_DB_PATH;
+  const dir = configured
+    ? configured.endsWith('.sqlite')
+      ? path.dirname(configured)
+      : configured
+    : path.resolve(__dirname, '..', 'private');
+  return path.join(dir, 'catalog.lock');
+}
+
+function stopRequestedCatalogUpdate() {
+  const flag = path.join(__dirname, 'stop-catalog.flag');
+  if (!fs.existsSync(flag)) return;
+  try {
+    fs.unlinkSync(flag);
+  } catch {
+    return;
+  }
+  let pid = 0;
+  try {
+    pid = Number(fs.readFileSync(catalogLockPath(), 'utf8'));
+  } catch {
+    pid = 0;
+  }
+  if (!pid) {
+    log('[catalog-once] nothing to stop');
+    return;
+  }
+  try {
+    process.kill(pid, 'SIGKILL');
+    log('[catalog-once] stopped', pid);
+  } catch (err) {
+    log('[catalog-once] stop failed', err instanceof Error ? err.message : String(err));
+  }
+}
+
+function startRequestedCatalogUpdate() {
+  const flag = path.join(__dirname, 'run-catalog-once.flag');
+  if (!fs.existsSync(flag)) return;
+  try {
+    fs.unlinkSync(flag);
+  } catch {
+    return;
+  }
+  const logPath = path.join(__dirname, 'catalog-update.log');
+  const logFd = fs.openSync(logPath, 'a');
+  fs.writeSync(
+    logFd,
+    `\n[catalog-once] ${new Date().toISOString()} auto=${process.env.CATALOG_AUTO_UPDATE || 'default'}\n`,
+  );
+  const child = spawn(process.execPath, [path.join(__dirname, 'update-catalog.cjs')], {
+    cwd: __dirname,
+    env: process.env,
+    detached: true,
+    stdio: ['ignore', logFd, logFd],
+  });
+  child.unref();
+  log('[catalog-once] started', child.pid);
+}
+
 server.listen(PORT, '0.0.0.0', () => {
   log(`listening http://0.0.0.0:${PORT}`);
+  stopRequestedCatalogUpdate();
+  startRequestedCatalogUpdate();
   startCatalogSchedule();
 });

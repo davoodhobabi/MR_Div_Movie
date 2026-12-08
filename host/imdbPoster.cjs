@@ -3,6 +3,8 @@
  * Used by Vercel `/api/poster-image`, local sidecar, and Iran host.
  */
 const IMDB_ID_RE = /^tt\d{5,}$/i;
+const IMAGE_HOST =
+  /^(?:m\.media-amazon\.com|images-na\.ssl-images-amazon\.com|upload\.wikimedia\.org|[a-z0-9.-]+\.wikimedia\.org|[a-z0-9.-]+\.wikipedia\.org)$/i;
 const FETCH_TIMEOUT_MS = 20_000;
 const MAX_CONCURRENCY = 4;
 const USER_AGENT =
@@ -92,6 +94,78 @@ async function lookupImdbPosterUrl(imdbId) {
   return job;
 }
 
+function allowedImageUrl(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:') return null;
+    if (!IMAGE_HOST.test(url.hostname)) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+function storedPosterUrl(imdbId) {
+  const path = require('path');
+  const fs = require('fs');
+  const candidates = [
+    path.join(__dirname, 'catalogDb.cjs'),
+    path.join(__dirname, '..', '..', 'host', 'catalogDb.cjs'),
+  ];
+  for (const file of candidates) {
+    if (!fs.existsSync(file)) continue;
+    try {
+      const row = require(file)
+        .openCatalogDb()
+        .prepare('SELECT poster_url FROM title_meta WHERE imdb_id = ?')
+        .get(imdbId);
+      return allowedImageUrl(row?.poster_url || '');
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+async function fetchImageBytes(imageUrl) {
+  const target = allowedImageUrl(imageUrl);
+  if (!target) return null;
+  if (imageCache.has(target)) return imageCache.get(target);
+  const pending = inflightImage.get(target);
+  if (pending) return pending;
+  const job = (async () => {
+    await acquire();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    try {
+      const image = await fetch(target, {
+        method: 'GET',
+        headers: {
+          Accept: 'image/*',
+          'User-Agent': USER_AGENT,
+          Referer: 'https://www.imdb.com/',
+        },
+        signal: controller.signal,
+      });
+      if (!image.ok) throw new Error(`HTTP_${image.status}`);
+      const body = Buffer.from(await image.arrayBuffer());
+      const row = {
+        body,
+        contentType: image.headers.get('content-type') || 'image/jpeg',
+      };
+      imageCache.set(target, row);
+      return row;
+    } finally {
+      clearTimeout(timer);
+      release();
+      inflightImage.delete(target);
+    }
+  })();
+  inflightImage.set(target, job);
+  return job;
+}
+
 async function fetchPosterBytes(imdbId) {
   const id = normalizeImdbId(imdbId);
   if (imageCache.has(id)) return imageCache.get(id);
@@ -172,16 +246,19 @@ async function handlePosterImage(req, res, options = {}) {
     return true;
   }
 
+  const direct = allowedImageUrl(parsed.searchParams.get('url') || '');
   const id = normalizeImdbId(parsed.searchParams.get('id') || '');
-  if (!IMDB_ID_RE.test(id)) {
-    res.statusCode = 400;
+  const imageUrl = direct || (IMDB_ID_RE.test(id) ? storedPosterUrl(id) : null);
+  if (!imageUrl) {
+    res.statusCode = 404;
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    res.end('BAD_ID');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.end('NOT_FOUND');
     return true;
   }
 
   try {
-    const row = await fetchPosterBytes(id);
+    const row = await fetchImageBytes(imageUrl);
     if (!row) {
       res.statusCode = 404;
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');

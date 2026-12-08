@@ -2,9 +2,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 import { clearPosters, getMeta, getPoster, setMeta, upsertPoster } from './db';
-import { isSeriesItem, type CatalogItem } from './types';
-import { imdbPosterProxyUrl } from './webProxy';
-
+import type { CatalogItem } from './types';
 export const POSTER_USER_AGENT =
   'Mozilla/5.0 (compatible; MrDivMovie/1.0; IMDb poster lookup)';
 
@@ -43,8 +41,8 @@ function ensurePosterDir() {
   }
 }
 
-async function lookupRemotePoster(query: PosterQuery): Promise<string | null> {
-  return imdbPosterProxyUrl(normalizeImdbId(query.imdbId));
+async function lookupRemotePoster(_query: PosterQuery): Promise<string | null> {
+  return null;
 }
 
 async function cachePosterFile(
@@ -139,52 +137,13 @@ export function usePosterUrl(
   item: CatalogItem,
   enabled: boolean = true,
 ): string | null {
-  const imdbId = normalizeImdbId(item.imdbId);
-  const direct = IMDB_ID_RE.test(imdbId) ? imdbPosterProxyUrl(imdbId) : null;
-  const [url, setUrl] = useState<string | null>(
-    () => direct ?? memory.get(imdbId) ?? null,
-  );
+  const stored = typeof item.posterUrl === 'string' && item.posterUrl ? item.posterUrl : null;
+  const [url, setUrl] = useState<string | null>(stored);
 
   useEffect(() => {
-    if (direct) {
-      setUrl(direct);
-      return;
-    }
     if (!enabled) return;
-    let cancelled = false;
-    let attempt = 0;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    const query = {
-      imdbId: item.imdbId,
-      title: item.title,
-      titleFa: item.titleFa,
-      year: item.year,
-      isSeries: isSeriesItem(item),
-    };
-    const run = () => {
-      void getPosterUrl(query).then((next) => {
-        if (cancelled) return;
-        setUrl(next);
-        if (!next && attempt < 3) {
-          attempt += 1;
-          retryTimer = setTimeout(run, 800 * attempt);
-        }
-      });
-    };
-    run();
-    return () => {
-      cancelled = true;
-      if (retryTimer) clearTimeout(retryTimer);
-    };
-  }, [
-    enabled,
-    direct,
-    item.imdbId,
-    item.title,
-    item.titleFa,
-    item.year,
-    item.type,
-  ]);
+    setUrl(stored);
+  }, [enabled, stored]);
 
-  return direct ?? url;
+  return enabled ? url : stored;
 }

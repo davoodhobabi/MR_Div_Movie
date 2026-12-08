@@ -4,7 +4,7 @@
  * level of subfolders when the folder itself has no videos.
  */
 
-const ALLOWED_HOST = /^dls\d*\.(?:aparatchi-dlcenter|irankala-dlhost-th)\.top$/i;
+const ALLOWED_HOST = /^dls\d*\.(?:aparatchi-dlcenter|irankala-dlhost-th|fardadkhodro-host)\.top$/i;
 const STORAGE_HOST = /\.hashuresport\.com$/i;
 const VIDEO_EXT_RE = /\.(mkv|mp4|m4v|avi|webm)$/i;
 const VIDEO_HREF_RE =

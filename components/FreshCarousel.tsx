@@ -15,12 +15,11 @@ import { freshCatalogItem, type FreshItem } from '../lib/catalog/fresh';
 import { usePosterUrl } from '../lib/catalog/poster';
 import { useLayout } from '../lib/layout';
 import { useFloatingTabBarPadding } from '../lib/tabBarInset';
-import { imdbPosterProxyUrl } from '../lib/catalog/webProxy';
 import { PosterImage } from './PosterImage';
 import { TvPressable } from './TvPressable';
 
-function slideImageUrl(imdbId?: string): string | null {
-  return imdbPosterProxyUrl(imdbId);
+function slideImageUrl(posterUrl?: string | null): string | null {
+  return posterUrl || null;
 }
 
 type FreshCarouselProps = {
@@ -47,8 +46,8 @@ function FreshSlide({
   onOpen: (item: FreshItem) => void;
 }) {
   const fallbackPoster = usePosterUrl(freshCatalogItem(item));
-  const poster = slideImageUrl(item.imdbId) || fallbackPoster;
-  const backdrop = slideImageUrl(item.imdbId);
+  const poster = slideImageUrl(item.posterUrl) || fallbackPoster;
+  const backdrop = slideImageUrl(item.backdropUrl);
   const [posterFailed, setPosterFailed] = useState(false);
   const [backdropFailed, setBackdropFailed] = useState(false);
   const wide = width >= 840;

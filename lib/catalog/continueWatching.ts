@@ -21,12 +21,19 @@ export type ContinueWatchingEntry = {
   episodeCount?: number;
 };
 
-export function isUnfinished(position: number, duration: number): boolean {
-  if (!Number.isFinite(position) || position < MIN_SECONDS) return false;
+export function isPrematureProgress(position: number, duration: number): boolean {
+  if (!Number.isFinite(position) || position < MIN_SECONDS) return true;
   if (Number.isFinite(duration) && duration > 30) {
     const ratio = position / duration;
-    if (ratio >= COMPLETE_RATIO) return false;
-    if (ratio < MIN_RATIO && position < 45) return false;
+    return ratio < MIN_RATIO && position < 45;
+  }
+  return false;
+}
+
+export function isUnfinished(position: number, duration: number): boolean {
+  if (isPrematureProgress(position, duration)) return false;
+  if (Number.isFinite(duration) && duration > 30 && position / duration >= COMPLETE_RATIO) {
+    return false;
   }
   return true;
 }
@@ -105,6 +112,12 @@ export function upsertContinueWatching(
   const previous = entries.find((item) => item.imdbId === next.imdbId);
   const rest = entries.filter((item) => item.imdbId !== next.imdbId);
   if (!isUnfinished(next.position, next.duration)) {
+    if (previous && isPrematureProgress(next.position, next.duration)) return entries;
+    const moreEpisodes =
+      typeof next.episodeIndex === 'number' &&
+      typeof next.episodeCount === 'number' &&
+      next.episodeIndex < next.episodeCount;
+    if (previous && moreEpisodes) return entries;
     return rest;
   }
   const episodeIndex = next.episodeIndex ?? previous?.episodeIndex;

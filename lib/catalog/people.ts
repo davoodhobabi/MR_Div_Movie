@@ -1,6 +1,6 @@
 import { authorizedFetch } from '../auth/http';
 import type { CatalogItem } from './types';
-import { catalogApiUrl, imdbPosterProxyUrl, profileImageProxyUrl } from './webProxy';
+import { catalogApiUrl, storedMediaProxyUrl } from './webProxy';
 
 export type PersonCredit = {
   imdbId: string;
@@ -32,7 +32,7 @@ function asCredit(raw: unknown): PersonCredit | null {
     year: typeof row.year === 'number' ? row.year : null,
     type: typeof row.type === 'string' && row.type ? row.type : 'movie',
     imdbRating: typeof row.imdbRating === 'number' ? row.imdbRating : null,
-    posterUrl: imdbPosterProxyUrl(row.imdbId),
+    posterUrl: storedMediaProxyUrl(row.posterUrl),
     asDirector: row.asDirector === true,
     character: typeof row.character === 'string' && row.character ? row.character : null,
   };
@@ -72,7 +72,7 @@ export async function fetchPerson(name: string): Promise<PersonPage> {
       : [];
     return {
       name: body.name,
-      profileUrl: profileImageProxyUrl(body.name),
+      profileUrl: storedMediaProxyUrl(body.profileUrl),
       biography: typeof body.biography === 'string' && body.biography ? body.biography : null,
       credits,
     };

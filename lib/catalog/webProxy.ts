@@ -84,6 +84,20 @@ export function proxiedImageUrl(pathWithQuery: string): string {
 }
 
 const IMDB_ID_RE = /^tt\d{5,}$/i;
+const STORED_IMAGE_HOST =
+  /(?:^|\.)(?:media-amazon\.com|ssl-images-amazon\.com|wikimedia\.org|wikipedia\.org|media-imdb\.com)$/i;
+
+export function storedMediaProxyUrl(remoteUrl: string | null | undefined): string | null {
+  const raw = typeof remoteUrl === 'string' ? remoteUrl.trim() : '';
+  if (!/^https:\/\//i.test(raw)) return null;
+  if (/\/api\/(?:poster-image|profile-image)\?/i.test(raw)) return raw;
+  try {
+    if (!STORED_IMAGE_HOST.test(new URL(raw).hostname)) return null;
+  } catch {
+    return null;
+  }
+  return proxiedImageUrl(`/api/poster-image?url=${encodeURIComponent(raw)}`);
+}
 
 /** Title posters — always IMDb bytes via our host (never TMDB). */
 export function imdbPosterProxyUrl(imdbId: string | null | undefined): string | null {
@@ -101,12 +115,16 @@ export function profileImageProxyUrl(name: string | null | undefined): string | 
 
 export function resolveProfilePhotoUrl(
   profileUrl: string | null | undefined,
-  name: string,
+  _name: string,
 ): string | null {
   const raw = typeof profileUrl === 'string' ? profileUrl.trim() : '';
-  if (/^https?:\/\//i.test(raw) && /\/api\/profile-image\?/i.test(raw)) return raw;
-  if (raw.startsWith('/api/profile-image?')) return proxiedImageUrl(raw);
-  return profileImageProxyUrl(name);
+  if (/^https?:\/\//i.test(raw) && /\/api\/(?:poster-image|profile-image)\?/i.test(raw)) {
+    return raw;
+  }
+  if (raw.startsWith('/api/profile-image?') || raw.startsWith('/api/poster-image?')) {
+    return proxiedImageUrl(raw);
+  }
+  return storedMediaProxyUrl(raw);
 }
 
 /** Turn a TMDB image URL into our proxy. Other http(s) URLs pass through. */

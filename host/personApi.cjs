@@ -1,23 +1,12 @@
 /**
  * Filmography for a director or cast member already stored on titles.
- * A short biography is fetched from TMDB once and kept in the people table.
+ * Biography and photo URL are written by the daily catalog job.
  */
 
 const fs = require('fs');
 const path = require('path');
 const { catalogDataDir, openCatalogDb } = require('./catalogDb.cjs');
-
-function imdbPosterRel(imdbId) {
-  const id = String(imdbId || '').trim();
-  if (!/^tt\d{5,}$/i.test(id)) return null;
-  return `/api/poster-image?id=${encodeURIComponent(id)}`;
-}
-
-function profileImageRel(name) {
-  const value = String(name || '').trim();
-  if (!value) return null;
-  return `/api/profile-image?name=${encodeURIComponent(value)}`;
-}
+const { wikiThumbForName } = require('./profileImage.cjs');
 
 const PERSIAN_RE = /[\u0600-\u06FF]/;
 const BIO_STALE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -25,7 +14,7 @@ const BIO_STALE_MS = 30 * 24 * 60 * 60 * 1000;
 const DIRECTED_SQL = `
   SELECT i.imdb_id AS imdbId, i.title AS title, i.title_fa AS titleFa,
          i.year AS year, i.type AS type, i.imdb_rating AS imdbRating,
-         m.poster_path AS posterPath,
+         m.poster_url AS posterUrl,
          JSON_UNQUOTE(JSON_EXTRACT(m.director_json, '$.profilePath')) AS profilePath
   FROM title_meta m
   JOIN items i ON i.imdb_id = m.imdb_id
@@ -35,8 +24,8 @@ const DIRECTED_SQL = `
 const ACTED_SQL = `
   SELECT i.imdb_id AS imdbId, i.title AS title, i.title_fa AS titleFa,
          i.year AS year, i.type AS type, i.imdb_rating AS imdbRating,
-         m.poster_path AS posterPath,
-         JSON_UNQUOTE(JSON_EXTRACT(c.value, '$.character')) AS character,
+         m.poster_url AS posterUrl,
+         JSON_UNQUOTE(JSON_EXTRACT(c.value, '$.character')) AS \`character\`,
          JSON_UNQUOTE(JSON_EXTRACT(c.value, '$.profilePath')) AS profilePath
   FROM title_meta m
   JOIN items i ON i.imdb_id = m.imdb_id
@@ -228,7 +217,7 @@ function filmography(conn, name) {
         year: row.year ?? null,
         type: row.type,
         imdbRating: row.imdbRating ?? null,
-        posterUrl: imdbPosterRel(row.imdbId),
+        posterUrl: storedHttps(row.posterUrl),
         asDirector: false,
         character: null,
       };
@@ -252,58 +241,138 @@ function filmography(conn, name) {
   return { credits, profilePath };
 }
 
-function rememberPerson(name, profilePath, bio) {
-  peopleDb()
-    .prepare(
-      `INSERT INTO people (name, tmdb_id, profile_path, biography, fetched_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(name) DO UPDATE SET
-         tmdb_id = excluded.tmdb_id,
-         profile_path = COALESCE(excluded.profile_path, people.profile_path),
-         biography = excluded.biography,
-         fetched_at = excluded.fetched_at`,
-    )
-    .run(
-      name,
-      bio.tmdbId ?? null,
-      bio.profilePath || profilePath || null,
-      bio.biography,
-      Date.now(),
-    );
+function storedHttps(value) {
+  const url = typeof value === 'string' ? value.trim() : '';
+  return /^https:\/\//i.test(url) ? url : null;
+}
+
+function collectPeople(db) {
+  const rows = db
+    .prepare('SELECT director_json AS directorJson, cast_json AS castJson FROM title_meta')
+    .all();
+  const people = new Map();
+  const add = (person) => {
+    if (!person || typeof person !== 'object') return;
+    const name = String(person.name || '').trim();
+    if (!name) return;
+    const profilePath =
+      typeof person.profilePath === 'string' && person.profilePath.startsWith('/')
+        ? person.profilePath
+        : null;
+    const previous = people.get(name);
+    if (!previous) people.set(name, profilePath);
+    else if (!previous && profilePath) people.set(name, profilePath);
+  };
+  for (const row of rows) {
+    try {
+      add(row.directorJson ? JSON.parse(row.directorJson) : null);
+    } catch {
+      // skip a bad director row
+    }
+    try {
+      const cast = row.castJson ? JSON.parse(row.castJson) : [];
+      if (Array.isArray(cast)) {
+        for (const person of cast) add(person);
+      }
+    } catch {
+      // skip a bad cast row
+    }
+  }
+  return people;
+}
+
+async function refreshStoredPeople(db) {
+  const people = collectPeople(db);
+  const existing = new Map(
+    db
+      .prepare('SELECT name, profile_path, photo_url, biography, fetched_at, tmdb_id FROM people')
+      .all()
+      .map((row) => [row.name, row]),
+  );
+  const save = db.prepare(`
+    INSERT INTO people (name, tmdb_id, profile_path, biography, fetched_at, photo_url)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(name) DO UPDATE SET
+      tmdb_id = COALESCE(excluded.tmdb_id, people.tmdb_id),
+      profile_path = COALESCE(excluded.profile_path, people.profile_path),
+      biography = COALESCE(excluded.biography, people.biography),
+      fetched_at = COALESCE(excluded.fetched_at, people.fetched_at),
+      photo_url = COALESCE(excluded.photo_url, people.photo_url)
+  `);
+  let photos = 0;
+  let bios = 0;
+  let index = 0;
+  for (const [name, tmdbPath] of people) {
+    index += 1;
+    const stored = existing.get(name);
+    const photoMissing = !storedHttps(stored?.photo_url);
+    const storedPersian = stored?.biography && PERSIAN_RE.test(stored.biography);
+    const bioFresh =
+      stored?.fetched_at &&
+      Date.now() - Number(stored.fetched_at) < BIO_STALE_MS &&
+      (storedPersian || !stored?.biography);
+    if (!photoMissing && bioFresh) continue;
+    let photoUrl = storedHttps(stored?.photo_url);
+    if (photoMissing) {
+      try {
+        photoUrl = storedHttps(await wikiThumbForName(name));
+      } catch {
+        photoUrl = null;
+      }
+      if (photoUrl) photos += 1;
+    }
+    let biography = storedPersian ? stored.biography : null;
+    let fetchedAt = stored?.fetched_at || null;
+    let tmdbId = stored?.tmdb_id ?? null;
+    let profilePath =
+      (typeof stored?.profile_path === 'string' && stored.profile_path.startsWith('/')
+        ? stored.profile_path
+        : null) || tmdbPath;
+    if (!bioFresh) {
+      const bio = await fetchBiography(name, profilePath);
+      if (bio.ok) {
+        biography = bio.biography || biography;
+        fetchedAt = Date.now();
+        tmdbId = bio.tmdbId ?? tmdbId;
+        if (typeof bio.profilePath === 'string' && bio.profilePath.startsWith('/')) {
+          profilePath = bio.profilePath;
+        }
+        bios += 1;
+      }
+    }
+    if (photoUrl || biography || fetchedAt) {
+      save.run(name, tmdbId, profilePath, biography, fetchedAt, photoUrl);
+    }
+    if (index % 50 === 0 || index === people.size) {
+      console.log(
+        '[people-media]',
+        `${index}/${people.size}`,
+        `photos=${photos}`,
+        `bios=${bios}`,
+      );
+    }
+  }
+  return { photos, bios };
 }
 
 async function loadPerson(conn, name) {
   const clean = String(name || '').trim().slice(0, 200);
   if (!clean) return null;
-  const { credits, profilePath } = filmography(conn, clean);
+  const { credits } = filmography(conn, clean);
   if (!credits.length) return null;
 
   let stored = null;
   try {
-    stored = peopleDb().prepare('SELECT * FROM people WHERE name = ?').get(clean);
+    stored = peopleDb().prepare('SELECT biography, photo_url FROM people WHERE name = ?').get(clean);
   } catch {
     stored = null;
   }
-  const triedRecently =
-    stored &&
-    stored.fetched_at &&
-    Date.now() - stored.fetched_at < BIO_STALE_MS;
-  const storedPersian = stored?.biography && PERSIAN_RE.test(stored.biography);
-  const fresh = Boolean(triedRecently && (storedPersian || !stored.biography));
-  let biography = storedPersian ? stored.biography : null;
-  let photo = stored?.profile_path || profilePath;
-  if (!fresh) {
-    const bio = await fetchBiography(clean, photo);
-    if (bio.ok) {
-      rememberPerson(clean, photo, bio);
-      biography = bio.biography;
-      photo = bio.profilePath || photo;
-    }
-  }
+  const biography =
+    stored?.biography && PERSIAN_RE.test(stored.biography) ? stored.biography : null;
 
   return {
     name: clean,
-    profileUrl: profileImageRel(clean),
+    profileUrl: storedHttps(stored?.photo_url),
     biography,
     credits,
   };
@@ -311,4 +380,5 @@ async function loadPerson(conn, name) {
 
 module.exports = {
   loadPerson,
+  refreshStoredPeople,
 };

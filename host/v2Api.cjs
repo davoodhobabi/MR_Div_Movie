@@ -104,13 +104,17 @@ function rewrite(req) {
   req.url = String(req.url || '/').replace(/^\/api\/v2\//, '/api/');
 }
 
-function unfinished(position, duration) {
-  if (!Number.isFinite(position) || position < 20) return false;
+function premature(position, duration) {
+  if (!Number.isFinite(position) || position < 20) return true;
   if (Number.isFinite(duration) && duration > 30) {
-    const ratio = position / duration;
-    if (ratio >= 0.92) return false;
-    if (ratio < 0.02 && position < 45) return false;
+    return position / duration < 0.02 && position < 45;
   }
+  return false;
+}
+
+function unfinished(position, duration) {
+  if (premature(position, duration)) return false;
+  if (Number.isFinite(duration) && duration > 30 && position / duration >= 0.92) return false;
   return true;
 }
 
@@ -172,6 +176,12 @@ async function handleProgress(req, res, parsed, userId) {
       return;
     }
     if (!unfinished(entry.position, entry.duration)) {
+      const moreEpisodes =
+        entry.episodeIndex && entry.episodeCount && entry.episodeIndex < entry.episodeCount;
+      if (premature(entry.position, entry.duration) || moreEpisodes) {
+        sendJson(res, 200, { ok: true });
+        return;
+      }
       authDb.deleteProgress(userId, entry.imdbId);
       sendJson(res, 200, { ok: true });
       return;

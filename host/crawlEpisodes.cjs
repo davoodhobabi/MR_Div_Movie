@@ -1,6 +1,6 @@
 /**
  * Fill folder_episodes from each series quality folder.
- * Resumable: a successful list is kept for 7 days unless the archive now
+ * Resumable: a successful list is kept for 24 hours unless the archive now
  * reports more episodes than we stored.
  */
 
@@ -9,7 +9,7 @@ const path = require('path');
 const { catalogDataDir } = require('./catalogDb.cjs');
 const { allowedFolder, fetchEpisodeList } = require('./episodeListing.cjs');
 
-const STALE_MS = 7 * 24 * 60 * 60 * 1000;
+const STALE_MS = 24 * 60 * 60 * 1000;
 const ERROR_RETRY_MS = 6 * 60 * 60 * 1000;
 const CONCURRENCY = 4;
 

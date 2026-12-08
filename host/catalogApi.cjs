@@ -9,13 +9,7 @@
  */
 
 const zlib = require('zlib');
-const {
-  backdropUrl,
-  getState,
-  openCatalogDb,
-  posterUrl,
-  profileUrl,
-} = require('./catalogDb.cjs');
+const { getState, openCatalogDb } = require('./catalogDb.cjs');
 const { loadPerson } = require('./personApi.cjs');
 const { pickDisplayOverview } = require('./persianEnrich.cjs');
 
@@ -107,26 +101,39 @@ function sendBody(req, res, body, { etag, cacheControl, gzip }) {
   res.end(encoded);
 }
 
-function imdbPosterRel(imdbId) {
-  const id = String(imdbId || '').trim();
-  if (!IMDB_RE.test(id)) return null;
-  return `/api/poster-image?id=${encodeURIComponent(id)}`;
+function storedHttps(value) {
+  const url = typeof value === 'string' ? value.trim() : '';
+  return /^https:\/\//i.test(url) ? url : null;
 }
 
-function profileImageRel(name) {
-  const value = String(name || '').trim();
-  if (!value) return null;
-  return `/api/profile-image?name=${encodeURIComponent(value)}`;
-}
-
-function mapCredit(raw) {
+function mapCredit(raw, photos) {
   if (!raw || typeof raw !== 'object' || !raw.name) return null;
   const name = String(raw.name);
   return {
     name,
     character: raw.character ? String(raw.character) : null,
-    profileUrl: profileImageRel(name),
+    profileUrl: photos?.get(name) || null,
   };
+}
+
+function photosForNames(conn, names) {
+  const unique = [...new Set(names.filter((name) => typeof name === 'string' && name))];
+  const photos = new Map();
+  if (!unique.length) return photos;
+  const placeholders = unique.map(() => '?').join(', ');
+  let rows = [];
+  try {
+    rows = conn
+      .prepare(`SELECT name, photo_url FROM people WHERE name IN (${placeholders})`)
+      .all(...unique);
+  } catch {
+    return photos;
+  }
+  for (const row of rows) {
+    const url = storedHttps(row.photo_url);
+    if (url) photos.set(row.name, url);
+  }
+  return photos;
 }
 
 const ANIME_GENRE = 'انیمه';
@@ -176,7 +183,7 @@ function indexRow(row) {
     imdbVotes: row.imdb_votes,
     imdbRating: row.imdb_rating,
     searchKey: row.search_key,
-    posterUrl: imdbPosterRel(row.imdb_id),
+    posterUrl: storedHttps(row.poster_url),
     urls: [],
     sourcesLoaded: false,
     ...(genres.length ? { genres } : {}),
@@ -227,6 +234,7 @@ function listSelect(conn) {
       ? 'm.original_language'
       : 'NULL AS original_language',
     runtimeSql: metaNames.has('runtime') ? 'm.runtime' : 'NULL AS runtime',
+    posterSql: metaNames.has('poster_url') ? 'm.poster_url' : 'NULL AS poster_url',
     hasGenres: metaNames.has('genres_json'),
     hasLanguage: metaNames.has('original_language'),
   };
@@ -323,7 +331,8 @@ function loadPage(conn, params) {
     .prepare(
       `SELECT i.sort_index, i.title, i.title_fa, i.year, i.imdb_id, i.type,
               i.imdb_votes, i.imdb_rating, i.search_key,
-              ${columns.genresSql}, ${columns.languageSql}, ${columns.runtimeSql}
+              ${columns.genresSql}, ${columns.languageSql}, ${columns.runtimeSql},
+              ${columns.posterSql}
        ${from}
        ORDER BY ${order}
        LIMIT ? OFFSET ?`,
@@ -379,11 +388,12 @@ function loadIndex(conn) {
     ? 'm.original_language'
     : 'NULL AS original_language';
   const runtimeSql = metaNames.has('runtime') ? 'm.runtime' : 'NULL AS runtime';
+  const posterSql = metaNames.has('poster_url') ? 'm.poster_url' : 'NULL AS poster_url';
   const rows = conn
     .prepare(
       `SELECT i.sort_index, i.title, i.title_fa, i.year, i.imdb_id, i.type,
               i.imdb_votes, i.imdb_rating, i.search_key,
-              ${genresSql}, ${languageSql}, ${runtimeSql}
+              ${genresSql}, ${languageSql}, ${runtimeSql}, ${posterSql}
        FROM items i
        LEFT JOIN title_meta m ON m.imdb_id = i.imdb_id
        ORDER BY i.sort_index`,
@@ -438,7 +448,7 @@ function loadFresh(conn) {
     .prepare(
       `SELECT i.imdb_id, i.title, i.title_fa, i.year, i.type, i.imdb_rating,
               i.sources_json, i.fresh_at, i.fresh_season,
-              m.poster_path, m.backdrop_path, m.overview_fa, m.overview_en, m.genres_json
+              m.poster_path, m.poster_url, m.backdrop_path, m.overview_fa, m.overview_en, m.genres_json
        FROM items i
        LEFT JOIN title_meta m ON m.imdb_id = i.imdb_id
        WHERE i.year >= ?
@@ -469,8 +479,8 @@ function loadFresh(conn) {
       year: row.year ?? null,
       type: row.type,
       imdbRating: row.imdb_rating ?? null,
-      posterUrl: imdbPosterRel(row.imdb_id),
-      backdropUrl: imdbPosterRel(row.imdb_id),
+      posterUrl: storedHttps(row.poster_url),
+      backdropUrl: storedHttps(row.poster_url),
       overview: clipOverview(
         pickDisplayOverview({
           overview_fa: row.overview_fa,
@@ -528,7 +538,7 @@ function withEpisodes(conn, seasons) {
             : `${option.folderUrl}/`
           : '';
       const episodes = byUrl.get(key);
-      return episodes ? { ...option, episodes } : option;
+      return episodes ? { ...option, episodes, episodeCount: episodes.length } : option;
     }),
   }));
 }
@@ -543,19 +553,27 @@ function loadTitle(conn, imdbId) {
   let director = null;
   if (meta) {
     genres = catalogGenres(meta.genres_json, meta.original_language);
+    let rawCast = [];
+    let rawDirector = null;
     try {
       const parsed = JSON.parse(meta.cast_json || '[]');
-      if (Array.isArray(parsed)) {
-        cast = parsed.map(mapCredit).filter(Boolean);
-      }
+      if (Array.isArray(parsed)) rawCast = parsed;
     } catch {
-      cast = [];
+      rawCast = [];
     }
     try {
-      director = mapCredit(meta.director_json ? JSON.parse(meta.director_json) : null);
+      rawDirector = meta.director_json ? JSON.parse(meta.director_json) : null;
     } catch {
-      director = null;
+      rawDirector = null;
     }
+    const names = [];
+    if (rawDirector && rawDirector.name) names.push(String(rawDirector.name));
+    for (const person of rawCast) {
+      if (person && person.name) names.push(String(person.name));
+    }
+    const photos = photosForNames(conn, names);
+    cast = rawCast.map((person) => mapCredit(person, photos)).filter(Boolean);
+    director = mapCredit(rawDirector, photos);
   }
   const overview = pickDisplayOverview(meta);
   return {
@@ -570,7 +588,7 @@ function loadTitle(conn, imdbId) {
     searchKey: row.search_key,
     urls: sources.urls,
     seasons: withEpisodes(conn, sources.seasons),
-    posterUrl: imdbPosterRel(row.imdb_id),
+    posterUrl: storedHttps(meta?.poster_url),
     sourcesLoaded: true,
     addedAt: row.added_at || null,
     updatedAt: row.updated_at || null,
@@ -581,7 +599,7 @@ function loadTitle(conn, imdbId) {
           genres,
           director,
           cast,
-          backdropUrl: imdbPosterRel(row.imdb_id),
+          backdropUrl: storedHttps(meta?.poster_url),
         }
       : null,
   };
