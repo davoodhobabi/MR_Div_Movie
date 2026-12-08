@@ -115,7 +115,7 @@ export function profileImageProxyUrl(name: string | null | undefined): string | 
 
 export function resolveProfilePhotoUrl(
   profileUrl: string | null | undefined,
-  _name: string,
+  name: string,
 ): string | null {
   const raw = typeof profileUrl === 'string' ? profileUrl.trim() : '';
   if (/^https?:\/\//i.test(raw) && /\/api\/(?:poster-image|profile-image)\?/i.test(raw)) {
@@ -124,7 +124,7 @@ export function resolveProfilePhotoUrl(
   if (raw.startsWith('/api/profile-image?') || raw.startsWith('/api/poster-image?')) {
     return proxiedImageUrl(raw);
   }
-  return storedMediaProxyUrl(raw);
+  return storedMediaProxyUrl(raw) || profileImageProxyUrl(name);
 }
 
 /** Turn a TMDB image URL into our proxy. Other http(s) URLs pass through. */

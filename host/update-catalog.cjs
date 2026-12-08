@@ -777,11 +777,11 @@ async function main() {
 
   const touched = await enrichTmdb(db, auth, Number.isFinite(limit) ? limit : 0);
   await fillAnimeLanguages(db, auth);
+  await storeRemoteUrls(db, runStarted);
   if (!skipWikipedia) {
     await fillPersianPlots(db, null);
     await localizePeopleCredits(db, touched.length ? touched : null);
   }
-  await storeRemoteUrls(db, runStarted);
   bumpRevision(db);
   db.close();
   log('done');

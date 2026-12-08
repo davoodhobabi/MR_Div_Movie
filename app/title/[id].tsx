@@ -112,7 +112,6 @@ export default function TitleScreen() {
   const [playback, setPlayback] = useState<ActivePlayback | null>(null);
   const [playerFullscreen, setPlayerFullscreen] = useState(false);
   const [posterFailed, setPosterFailed] = useState(false);
-  const resumeStarted = useRef(false);
   const scrollRef = useRef<ScrollView>(null);
   const episodeQueue = useRef<{
     episodes: FolderEpisode[];
@@ -179,7 +178,6 @@ export default function TitleScreen() {
     setPlayback(null);
     setPlayerFullscreen(false);
     setPosterFailed(false);
-    resumeStarted.current = false;
     episodeQueue.current = null;
     nextJump.current = false;
     setNextKind('none');
@@ -206,37 +204,17 @@ export default function TitleScreen() {
   }, [id, detailAttempt, loadTitle]);
 
   const startPlayback = (next: ActivePlayback) => {
+    if (!next.uri.trim()) return;
     setPlayerFullscreen(false);
     setPlayback(next);
     scrollRef.current?.scrollTo({ y: 0, animated: true });
   };
-  useEffect(() => {
-    if (!item || resumeStarted.current) return;
-    const resumeUri = paramString(params.resumeUri);
-    if (!resumeUri) return;
-    resumeStarted.current = true;
-    const edition = paramString(params.resumeEdition);
-    const resumeAt = Number(paramString(params.resumeAt));
-    startPlayback({
-      uri: resumeUri,
-      referer: paramString(params.resumeReferer),
-      title: paramString(params.resumeTitle) || resumeUri,
-      edition:
-        edition === 'Dubbed' || edition === 'NoSub' || edition === 'SoftSub'
-          ? edition
-          : 'SoftSub',
-      key: paramString(params.resumeKey) || resumeUri,
-      resumeAt: Number.isFinite(resumeAt) && resumeAt > 1 ? resumeAt : undefined,
-    });
-  }, [
-    item,
-    params.resumeUri,
-    params.resumeKey,
-    params.resumeTitle,
-    params.resumeEdition,
-    params.resumeReferer,
-    params.resumeAt,
-  ]);
+  const savedResume = (() => {
+    const uri = paramString(params.resumeUri);
+    const at = Number(paramString(params.resumeAt));
+    if (!uri || !Number.isFinite(at) || at <= 1) return null;
+    return { uri, at };
+  })();
 
   if (!item) {
     const waiting = status === 'loading' || detailState === 'loading';
@@ -276,6 +254,7 @@ export default function TitleScreen() {
       title: formatQualityLabel(source.title),
       edition: source.edition,
       key,
+      resumeAt: savedResume?.uri === source.url ? savedResume.at : undefined,
     });
   };
 
@@ -301,6 +280,7 @@ export default function TitleScreen() {
       key: episode.url,
       episodeIndex: place.index,
       episodeCount: place.count,
+      resumeAt: savedResume?.uri === episode.url ? savedResume.at : undefined,
     });
   };
 

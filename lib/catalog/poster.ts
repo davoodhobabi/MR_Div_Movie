@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 import { clearPosters, getMeta, getPoster, setMeta, upsertPoster } from './db';
 import type { CatalogItem } from './types';
+import { imdbPosterProxyUrl } from './webProxy';
 export const POSTER_USER_AGENT =
   'Mozilla/5.0 (compatible; MrDivMovie/1.0; IMDb poster lookup)';
 
@@ -138,12 +139,13 @@ export function usePosterUrl(
   enabled: boolean = true,
 ): string | null {
   const stored = typeof item.posterUrl === 'string' && item.posterUrl ? item.posterUrl : null;
-  const [url, setUrl] = useState<string | null>(stored);
+  const resolved = stored || imdbPosterProxyUrl(item.imdbId);
+  const [url, setUrl] = useState<string | null>(enabled ? resolved : stored);
 
   useEffect(() => {
     if (!enabled) return;
-    setUrl(stored);
-  }, [enabled, stored]);
+    setUrl(resolved);
+  }, [enabled, resolved]);
 
   return enabled ? url : stored;
 }

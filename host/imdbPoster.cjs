@@ -106,7 +106,7 @@ function allowedImageUrl(raw) {
   }
 }
 
-function storedPosterUrl(imdbId) {
+function catalogDb() {
   const path = require('path');
   const fs = require('fs');
   const candidates = [
@@ -116,16 +116,37 @@ function storedPosterUrl(imdbId) {
   for (const file of candidates) {
     if (!fs.existsSync(file)) continue;
     try {
-      const row = require(file)
-        .openCatalogDb()
-        .prepare('SELECT poster_url FROM title_meta WHERE imdb_id = ?')
-        .get(imdbId);
-      return allowedImageUrl(row?.poster_url || '');
+      return require(file).openCatalogDb();
     } catch {
       return null;
     }
   }
   return null;
+}
+
+function storedPosterUrl(imdbId) {
+  try {
+    const row = catalogDb()
+      ?.prepare('SELECT poster_url FROM title_meta WHERE imdb_id = ?')
+      .get(imdbId);
+    return allowedImageUrl(row?.poster_url || '');
+  } catch {
+    return null;
+  }
+}
+
+function rememberPosterUrl(imdbId, imageUrl) {
+  try {
+    catalogDb()
+      ?.prepare(
+        `INSERT INTO title_meta (imdb_id, poster_url, status)
+         VALUES (?, ?, 'poster')
+         ON CONFLICT(imdb_id) DO UPDATE SET poster_url = excluded.poster_url`,
+      )
+      .run(imdbId, imageUrl);
+  } catch {
+    return;
+  }
 }
 
 async function fetchImageBytes(imageUrl) {
@@ -248,7 +269,15 @@ async function handlePosterImage(req, res, options = {}) {
 
   const direct = allowedImageUrl(parsed.searchParams.get('url') || '');
   const id = normalizeImdbId(parsed.searchParams.get('id') || '');
-  const imageUrl = direct || (IMDB_ID_RE.test(id) ? storedPosterUrl(id) : null);
+  let imageUrl = direct || (IMDB_ID_RE.test(id) ? storedPosterUrl(id) : null);
+  if (!imageUrl && IMDB_ID_RE.test(id)) {
+    try {
+      imageUrl = allowedImageUrl((await lookupImdbPosterUrl(id)) || '');
+    } catch {
+      imageUrl = null;
+    }
+    if (imageUrl) rememberPosterUrl(id, imageUrl);
+  }
   if (!imageUrl) {
     res.statusCode = 404;
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
