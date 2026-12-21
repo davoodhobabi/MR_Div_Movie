@@ -78,8 +78,18 @@ function cmdRestart(cfg) {
   console.log(`==> SSH restart Node (restart.txt)`);
   runSsh(
     cfg,
-    `cd ${shellQuote(cfg.appDir)} && date -u +%Y-%m-%dT%H:%M:%SZ > restart.txt && ls -la restart.txt`,
+    `cd ${shellQuote(cfg.appDir)} && date -u +%Y-%m-%dT%H:%M:%SZ > tmp/restart.txt`,
   );
+}
+
+function cmdNpmInstall(cfg) {
+  const remote = [
+    `cd ${shellQuote(cfg.appDir)}`,
+    'npm install --omit=dev',
+    'date -u +%Y-%m-%dT%H:%M:%SZ > tmp/restart.txt',
+  ].join(' && ');
+  console.log(`==> SSH npm install --omit=dev on ${cfg.host}`);
+  runSsh(cfg, remote);
 }
 
 function cmdVersion(cfg) {
@@ -98,6 +108,7 @@ if (!sub || sub === '-h' || sub === '--help') {
   console.log(`Usage:
   node scripts/remote-catalog.cjs update [-- archive flags]
   node scripts/remote-catalog.cjs restart
+  node scripts/remote-catalog.cjs npm-install
   node scripts/remote-catalog.cjs version`);
   process.exit(0);
 }
@@ -110,6 +121,9 @@ switch (sub) {
     break;
   case 'restart':
     cmdRestart(cfg);
+    break;
+  case 'npm-install':
+    cmdNpmInstall(cfg);
     break;
   case 'version':
     cmdVersion(cfg);

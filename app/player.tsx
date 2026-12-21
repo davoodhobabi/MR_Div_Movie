@@ -18,7 +18,6 @@ export default function PlayerScreen() {
     title?: string;
   }>();
   const [playerFullscreen, setPlayerFullscreen] = useState(false);
-
   const title = params.title || params.q || strings.sampleVideo;
   const uri =
     typeof params.uri === 'string' && params.uri.length > 0

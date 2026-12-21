@@ -61,6 +61,7 @@ const HOST_NODE_FILES = [
   'mysqlDb.cjs',
   'mysqlWorker.cjs',
   'sqlDialect.cjs',
+  'catalogFetch.cjs',
 ];
 
 function die(message, code = 1) {
@@ -512,10 +513,31 @@ function verify(meta, apkSizes) {
   }
 
   const health = curl([SITE_ORIGIN + '/health']);
-  if (health.status === 0 && health.stdout) {
-    console.log('health', health.stdout.trim().slice(0, 200));
-  } else {
-    console.warn('health endpoint unreachable (continuing)');
+  if (health.status !== 0 || !health.stdout) {
+    die('Health endpoint unreachable.');
+  }
+  console.log('health', health.stdout.trim().slice(0, 280));
+  try {
+    const parsed = JSON.parse(health.stdout);
+    if (parsed.mysql && parsed.mysql.ok === false) {
+      die(
+        `MySQL unhealthy on host: ${parsed.mysql.detail || 'unknown'}. ` +
+          'On cPanel: Run NPM Install in the Node app, check MYSQL_* env, then restart.',
+      );
+    }
+  } catch {
+    /* older host without mysql field */
+  }
+
+  const catalog = curl([SITE_ORIGIN + '/api/catalog/version']);
+  if (catalog.status !== 0 || !catalog.stdout || catalog.stdout.trim() === 'UNKNOWN') {
+    die('Catalog API unhealthy (/api/catalog/version).');
+  }
+  try {
+    JSON.parse(catalog.stdout);
+    console.log('catalog', catalog.stdout.trim().slice(0, 120));
+  } catch {
+    die(`Catalog API returned non-JSON: ${catalog.stdout.trim().slice(0, 80)}`);
   }
 
   for (const [route, size] of Object.entries(apkSizes)) {

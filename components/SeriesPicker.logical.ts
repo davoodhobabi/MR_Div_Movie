@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { fetchFolderListing } from '../lib/catalog/fetchFolderListing';
 import type {
   FolderEpisode,
   SeriesQualityOption,
@@ -92,6 +93,7 @@ export function useSeriesPicker(
   const [reloadToken, setReloadToken] = useState(0);
   const pinned = useRef(false);
   const followedUrl = useRef<string | null>(null);
+  const cacheRef = useRef(new Map<string, FolderEpisode[]>());
 
   const selectedSeason = useMemo(
     () => seasons.find((entry) => entry.season === seasonNumber) ?? null,
@@ -126,10 +128,52 @@ export function useSeriesPicker(
 
   useEffect(() => {
     if (!quality?.folderUrl) return;
+
+    let cancelled = false;
+    const folderUrl = quality.folderUrl;
     const stored = quality.episodes ?? [];
-    setEpisodes(stored);
+
+    if (reloadToken > 0) {
+      cacheRef.current.delete(folderUrl);
+    } else if (stored.length > 0) {
+      cacheRef.current.set(folderUrl, stored);
+      setEpisodes(stored);
+      setError(null);
+      setLoading(false);
+      return;
+    } else {
+      const cached = cacheRef.current.get(folderUrl);
+      if (cached && cached.length > 0) {
+        setEpisodes(cached);
+        setError(null);
+        setLoading(false);
+        return;
+      }
+    }
+
+    setEpisodes([]);
+    setLoading(true);
     setError(null);
-    setLoading(false);
+
+    void fetchFolderListing(folderUrl)
+      .then((list) => {
+        if (cancelled) return;
+        cacheRef.current.set(folderUrl, list);
+        setEpisodes(list);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        const code = err instanceof Error ? err.message : 'UNKNOWN';
+        setError(code);
+        setEpisodes([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [quality, reloadToken]);
 
   const selectSeason = (season: number) => {

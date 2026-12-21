@@ -3,11 +3,20 @@ import { BackHandler, PixelRatio } from 'react-native';
 import { strings } from '../constants/strings';
 import { persianGenre } from '../lib/catalog/genres';
 import type { CatalogItem } from '../lib/catalog/types';
-import type { TvCardActionMode } from './HomeTitleCard.type';
+import type { HomeTitleCardActionIcon, TvCardActionMode } from './HomeTitleCard.type';
 
 const POSTER_ASPECT = 3 / 2;
 const TV_WATCH_WIDTH_SCALE = 1.7;
 const TV_WATCH_ASPECT = 9 / 16;
+
+export function watchingCardSize(screenWidth: number, gutter: number, isTv: boolean) {
+  const width = PixelRatio.roundToNearestPixel(
+    Math.min(isTv ? 760 : 520, Math.max(300, screenWidth - gutter * 2)),
+  );
+  const height = isTv ? 156 : 132;
+  const posterWidth = PixelRatio.roundToNearestPixel(height * (2 / 3));
+  return { width, height, posterWidth };
+}
 
 export function homeTitleCardFrame(width: number, landscape: boolean) {
   const frameWidth = PixelRatio.roundToNearestPixel(
@@ -32,6 +41,19 @@ export function homeTitleCardActionLabels(
   return {
     primary: strings.tvOpenTitle,
     secondary: favorited ? strings.unfavoriteA11y : strings.favoriteA11y,
+  };
+}
+
+export function homeTitleCardActionIcons(
+  mode: TvCardActionMode,
+  favorited: boolean,
+): { primary: HomeTitleCardActionIcon; secondary: HomeTitleCardActionIcon } {
+  if (mode === 'watching') {
+    return { primary: 'play', secondary: 'trash-outline' };
+  }
+  return {
+    primary: 'arrow-back-circle',
+    secondary: favorited ? 'heart' : 'heart-outline',
   };
 }
 

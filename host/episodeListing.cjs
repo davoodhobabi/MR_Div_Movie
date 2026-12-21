@@ -12,6 +12,7 @@ const VIDEO_HREF_RE =
 const DIR_HREF_RE = /href\s*=\s*(?:"([^"]+\/)"|'([^']+\/)'|([^\s>]+\/))/gi;
 const FETCH_TIMEOUT_MS = 45_000;
 const MAX_SUBFOLDERS = 16;
+const { fetchCatalogDocument } = require('./catalogFetch.cjs');
 
 function withTrailingSlash(url) {
   return url.endsWith('/') ? url : `${url}/`;
@@ -106,21 +107,13 @@ async function fetchHtml(url) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        Accept: 'text/html,application/xhtml+xml,*/*',
-        'User-Agent':
-          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
-      },
-      signal: controller.signal,
-      redirect: 'follow',
-    });
-    const html = await response.text();
-    if (!response.ok) {
-      if (response.status === 503) throw new Error('IRAN_IP_REQUIRED');
-      if (response.status === 504) throw new Error('TIMEOUT');
-      throw new Error(`HTTP_${response.status}`);
+    const fetched = await fetchCatalogDocument(url, controller.signal);
+    const html = fetched.body.toString('utf8');
+    const status = fetched.status || 200;
+    if (status >= 400) {
+      if (status === 503) throw new Error('IRAN_IP_REQUIRED');
+      if (status === 504) throw new Error('TIMEOUT');
+      throw new Error(`HTTP_${status}`);
     }
     if (!html || html.length < 20) throw new Error('EMPTY_HTML');
     if (/آی\s*پی\s*داخلی|Service Unavailable/i.test(html) && !VIDEO_EXT_RE.test(html)) {

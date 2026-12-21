@@ -162,6 +162,20 @@ export ANDROID_SDK_ROOT="$ANDROID_HOME"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
 
 node scripts/patch-expo-video-ffmpeg.js
+node <<'NODE'
+const fs = require('fs');
+const path = require('path');
+const file = path.join(
+  process.cwd(),
+  'node_modules/@react-native-tapsell-mediation/tapsell/android/build.gradle',
+);
+if (fs.existsSync(file)) {
+  const next = fs
+    .readFileSync(file, 'utf8')
+    .replace(/\n\s*maven \{\s*url 'https:\/\/maven\.tapsell\.ir'\s*\}/, '');
+  fs.writeFileSync(file, next);
+}
+NODE
 node scripts/sync-android-splash.cjs
 printf 'sdk.dir=%s\n' "$ANDROID_HOME" > android/local.properties
 

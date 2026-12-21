@@ -16,3 +16,5 @@ export type HomeTitleCardProps = {
 };
 
 export type TvCardActionMode = 'watching' | 'favorite';
+
+export type HomeTitleCardActionIcon = 'play' | 'trash-outline' | 'arrow-back-circle' | 'heart' | 'heart-outline';

@@ -383,8 +383,16 @@ async function prepareV2(req, res) {
     return { done: true };
   }
   if (parsed.pathname.startsWith('/api/v2/auth/')) {
-    const handled = await handleAuth(req, res, parsed);
-    if (handled) return { done: true };
+    try {
+      const handled = await handleAuth(req, res, parsed);
+      if (handled) return { done: true };
+    } catch (err) {
+      sendJson(res, 503, {
+        error: 'auth_unavailable',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+      return { done: true };
+    }
   }
   if (isMedia(parsed.pathname)) {
     const mt = parsed.searchParams.get('mt') || '';
@@ -406,11 +414,25 @@ async function prepareV2(req, res) {
     return { done: true };
   }
   if (parsed.pathname === '/api/v2/progress' || parsed.pathname.startsWith('/api/v2/progress/')) {
-    await handleProgress(req, res, parsed, access.sub);
+    try {
+      await handleProgress(req, res, parsed, access.sub);
+    } catch (err) {
+      sendJson(res, 503, {
+        error: 'progress_unavailable',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
     return { done: true };
   }
   if (parsed.pathname === '/api/v2/favorites' || parsed.pathname.startsWith('/api/v2/favorites/')) {
-    await handleFavorites(req, res, parsed, access.sub);
+    try {
+      await handleFavorites(req, res, parsed, access.sub);
+    } catch (err) {
+      sendJson(res, 503, {
+        error: 'favorites_unavailable',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
     return { done: true };
   }
   rewrite(req);

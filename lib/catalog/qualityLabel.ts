@@ -1,3 +1,5 @@
+import { rewriteBrandText } from '../player/subtitleText';
+
 /** Split "720p Web-DL x265" → resolution + release version for Persian labels. */
 export function splitQuality(raw: string): {
   resolution: string;
@@ -20,7 +22,7 @@ function toFaDigits(value: string): string {
 
 /** e.g. "720p Web-DL" → "کیفیت ۷۲۰p منبع Web-DL" */
 export function formatQualityLabel(raw: string): string {
-  const { resolution, version } = splitQuality(raw);
+  const { resolution, version } = splitQuality(rewriteBrandText(raw));
   if (!resolution) return raw.trim();
   if (!version) return `کیفیت ${toFaDigits(resolution)}`;
   return `کیفیت ${toFaDigits(resolution)} منبع ${version}`;

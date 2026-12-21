@@ -18,6 +18,7 @@ const { handleMediaCredits } = require(
 const ALLOWED_HOST = /^dls\d*\.(?:aparatchi-dlcenter|irankala-dlhost-th|fardadkhodro-host)\.top$/i;
 const STORAGE_HOST = /\.hashuresport\.com$/i;
 const FETCH_TIMEOUT_MS = 120_000;
+const { fetchCatalogBytes, fetchCatalogDocument, USER_AGENT } = require('./catalogFetch.cjs');
 const PATH = '/api/episodes';
 const PATH_LEGACY = '/api/folder-listing';
 const RESOLVE_PATH = '/api/media-resolve';
@@ -113,28 +114,20 @@ async function handleFolderListing(req, res, options = {}) {
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
   try {
-    const response = await fetch(target, {
-      method: 'GET',
-      headers: {
-        Accept: 'text/html,application/xhtml+xml,*/*',
-        'User-Agent':
-          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
-      },
-      signal: controller.signal,
-      redirect: 'follow',
-    });
-    const html = await response.text();
-    send(
-      res,
-      response.status,
-      html,
-      response.headers.get('content-type') || 'text/html; charset=utf-8',
-    );
+    const fetched = await fetchCatalogDocument(target, controller.signal);
+    const html = fetched.body.toString('utf8');
+  const status =
+      fetched.status >= 400 ? fetched.status : fetched.status > 0 ? fetched.status : 200;
+    send(res, status, html, fetched.contentType || 'text/html; charset=utf-8');
   } catch (err) {
     const aborted =
       err instanceof Error &&
       (err.name === 'AbortError' || /aborted|timeout/i.test(err.message));
-    send(res, aborted ? 504 : 502, aborted ? 'TIMEOUT' : 'UNKNOWN');
+    const detail = err instanceof Error ? err.message : String(err);
+    sendJson(res, aborted ? 504 : 502, {
+      error: aborted ? 'TIMEOUT' : 'RANGE_FAIL',
+      detail: detail.slice(0, 200),
+    });
   } finally {
     clearTimeout(timer);
   }
@@ -167,27 +160,15 @@ async function handleMediaResolve(req, res, options = {}) {
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
   try {
-    const response = await fetch(target, {
-      method: 'GET',
-      headers: {
-        Range: 'bytes=0-0',
-        'User-Agent':
-          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
-      },
-      signal: controller.signal,
-      redirect: 'follow',
-    });
-    await response.arrayBuffer().catch(() => undefined);
-    const finalUrl = response.url || target;
+    const ranged = await fetchCatalogBytes(target, 0, 0, controller.signal);
+    const finalUrl = ranged.finalUrl || target;
     if (!/^https:\/\//i.test(finalUrl)) {
       sendJson(res, 502, { error: 'UNKNOWN' });
       return true;
     }
-    // Non-Iran IPs often get 503 or no 302; returning the catalog host is
-    // useless for browsers (CORS blocks Range reads on that redirect).
-    if (!response.ok && response.status !== 206) {
-      sendJson(res, response.status === 503 ? 503 : 502, {
-        error: response.status === 503 ? 'IRAN_IP_REQUIRED' : `HTTP_${response.status}`,
+    if (ranged.status !== 206 && ranged.status !== 200) {
+      sendJson(res, ranged.status === 503 ? 503 : 502, {
+        error: ranged.status === 503 ? 'IRAN_IP_REQUIRED' : `HTTP_${ranged.status}`,
       });
       return true;
     }
@@ -257,39 +238,27 @@ async function handleMediaRange(req, res, options = {}) {
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
   try {
-    const response = await fetch(target, {
-      method: 'GET',
-      headers: {
-        Range: range,
-        'User-Agent':
-          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
-      },
-      signal: controller.signal,
-      redirect: 'follow',
-    });
-    const body = Buffer.from(await response.arrayBuffer());
-    if (!response.ok && response.status !== 206) {
-      send(
-        res,
-        response.status === 503 ? 503 : response.status,
-        response.status === 503 ? 'IRAN_IP_REQUIRED' : `HTTP_${response.status}`,
-      );
-      return true;
-    }
-    res.statusCode = response.status;
-    res.setHeader(
-      'Content-Type',
-      response.headers.get('content-type') || 'application/octet-stream',
+    const match = /^bytes=(\d+)-(\d+)$/i.exec(range);
+    const ranged = await fetchCatalogBytes(
+      target,
+      Number(match[1]),
+      Number(match[2]),
+      controller.signal,
     );
-    const contentRange = response.headers.get('content-range');
-    if (contentRange) res.setHeader('Content-Range', contentRange);
+    res.statusCode = ranged.status === 200 ? 200 : 206;
+    res.setHeader('Content-Type', ranged.contentType || 'application/octet-stream');
+    if (ranged.contentRange) res.setHeader('Content-Range', ranged.contentRange);
     res.setHeader('Cache-Control', 'no-store');
-    res.end(body);
+    res.end(ranged.body);
   } catch (err) {
     const aborted =
       err instanceof Error &&
       (err.name === 'AbortError' || /aborted|timeout/i.test(err.message));
-    send(res, aborted ? 504 : 502, aborted ? 'TIMEOUT' : 'UNKNOWN');
+    const detail = err instanceof Error ? err.message : String(err);
+    sendJson(res, aborted ? 504 : 502, {
+      error: aborted ? 'TIMEOUT' : 'RANGE_FAIL',
+      detail: detail.slice(0, 200),
+    });
   } finally {
     clearTimeout(timer);
   }

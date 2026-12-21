@@ -1,5 +1,8 @@
+const fs = require('fs');
+const path = require('path');
 const {
   withAndroidManifest,
+  withDangerousMod,
   AndroidConfig,
   createRunOncePlugin,
 } = require('expo/config-plugins');
@@ -27,7 +30,27 @@ function ensureUsesFeature(manifest, name, required) {
   });
 }
 
+function withTvBannerFile(config) {
+  return withDangerousMod(config, [
+    'android',
+    (cfg) => {
+      const rel = cfg.android?.banner;
+      if (!rel) return cfg;
+      const from = path.join(cfg.modRequest.projectRoot, rel);
+      if (!fs.existsSync(from)) return cfg;
+      const toDir = path.join(
+        cfg.modRequest.platformProjectRoot,
+        'app/src/main/res/drawable',
+      );
+      fs.mkdirSync(toDir, { recursive: true });
+      fs.copyFileSync(from, path.join(toDir, 'tv_banner.png'));
+      return cfg;
+    },
+  ]);
+}
+
 function withAndroidTv(config) {
+  config = withTvBannerFile(config);
   return withAndroidManifest(config, (cfg) => {
     const manifest = cfg.modResults.manifest;
     ensureUsesFeature(manifest, 'android.software.leanback', 'false');

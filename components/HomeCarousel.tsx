@@ -120,8 +120,7 @@ export function HomeCarousel<T>({
             accessibilityRole="button"
             accessibilityLabel={strings.seeAll}
           >
-            <Text style={styles.seeAllText}>{strings.seeAll}</Text>
-            <Ionicons name="chevron-back" size={14} color={colors.textMuted} />
+            <Ionicons name="chevron-back" size={22} color={colors.textMuted} />
           </TvPressable>
         ) : null}
       </View>
@@ -179,14 +178,10 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bold,
   },
   seeAll: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
-  },
-  seeAllText: {
-    color: colors.textMuted,
-    fontSize: 13,
-    fontFamily: fonts.medium,
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    paddingVertical: 4,
   },
   pressed: {
     opacity: 0.75,

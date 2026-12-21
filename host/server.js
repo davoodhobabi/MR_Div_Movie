@@ -31,7 +31,12 @@ loadEnvFile(path.join(__dirname, '.env'));
 if (fs.existsSync(path.join(__dirname, '..', 'package.json'))) {
   loadEnvFile(path.join(__dirname, '..', '.env'));
 }
-const { extractMkvTextSubtitles } = require('./mkvSubtitles.js');
+const {
+  extractMkvTextSubtitles,
+  setMkvRangeFetcher,
+} = require('./mkvSubtitles.js');
+const { fetchCatalogRange } = require('./catalogFetch.cjs');
+setMkvRangeFetcher(fetchCatalogRange);
 const {
   handleFolderListing,
   handleMediaResolve,
@@ -121,13 +126,28 @@ function safeDistFile(urlPath) {
   return full;
 }
 
+function mysqlPing() {
+  try {
+    const { openMysql } = require('./mysqlDb.cjs');
+    const row = openMysql().prepare('SELECT 1 AS n').get();
+    return { ok: !!(row && Number(row.n) === 1) };
+  } catch (err) {
+    return {
+      ok: false,
+      detail: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 async function handleHealth(req, res, parsed) {
   if (parsed.pathname !== '/health') return false;
+  const mysql = mysqlPing();
   sendJson(res, 200, {
     ok: true,
     service: 'dmovie-host',
     ffmpeg: ffmpegAvailable(),
     ffmpegPath: getFfmpegPath() || null,
+    mysql,
   });
   return true;
 }

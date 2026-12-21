@@ -151,6 +151,15 @@ async function fetchHtml(url: string): Promise<string> {
         continue;
       }
       if (!response.ok) {
+        const jsonError = (() => {
+          try {
+            const parsed = JSON.parse(html) as { error?: string };
+            return typeof parsed.error === 'string' ? parsed.error : null;
+          } catch {
+            return null;
+          }
+        })();
+        if (jsonError) throw new Error(jsonError);
         if (html === 'TIMEOUT' || html === 'IRAN_IP_REQUIRED' || html === 'EMPTY_URL') {
           throw new Error(html);
         }

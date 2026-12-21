@@ -1,5 +1,7 @@
 /** Extract text subtitle tracks from a remote MKV using HTTP Range + Cues. */
 
+import { rewriteBrandText, rewriteSubtitleText } from './subtitleText';
+
 export type ExtractedSubtitleTrack = {
   id: string;
   language: string;
@@ -10,8 +12,8 @@ export type ExtractedSubtitleTrack = {
 
 const HEADER_BYTES = 65_536;
 const CUES_LIMIT = 2_000_000;
-const BLOCK_WINDOW = 2_048;
-const FETCH_CONCURRENCY = 10;
+const BLOCK_WINDOW = 8_192;
+const FETCH_CONCURRENCY = 4;
 const TEXT_CODECS = new Set([
   'S_TEXT/UTF8',
   'S_TEXT/ASCII',
@@ -124,9 +126,23 @@ function readElement(buf: Bytes) {
 
 let rewriteRequestUrl = (url: string) => url;
 
+type RangeFetcher = (
+  url: string,
+  start: number,
+  length: number,
+  signal?: AbortSignal,
+) => Promise<Uint8Array>;
+
+let rangeFetcher: RangeFetcher | null = null;
+
 /** Web-only: send Range reads through a same-origin proxy that can reach the CDN. */
 export function setMkvRequestUrlRewriter(fn: (url: string) => string) {
   rewriteRequestUrl = fn;
+}
+
+/** Iran host: native HTTPS Range when global `fetch` cannot reach the CDN. */
+export function setMkvRangeFetcher(fn: RangeFetcher) {
+  rangeFetcher = fn;
 }
 
 async function fetchRange(
@@ -135,6 +151,9 @@ async function fetchRange(
   length: number,
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
+  if (rangeFetcher) {
+    return rangeFetcher(url, start, length, signal);
+  }
   const end = start + Math.max(1, length) - 1;
   const response = await fetch(rewriteRequestUrl(url), {
     method: 'GET',
@@ -296,7 +315,7 @@ function parseCues(payload: Uint8Array, wanted: Set<number>): CueRef[] {
 }
 
 function findElementStart(window: Uint8Array, ids: number[]) {
-  const max = Math.min(16, window.length - 2);
+  const max = Math.min(64, window.length - 2);
   for (let i = 0; i <= max; i++) {
     try {
       const { id } = readId(window, i);
@@ -368,7 +387,7 @@ function normalizeCueText(raw: Uint8Array, codec: string) {
   text = text.replace(/\\N/g, '\n').replace(/\\n/g, '\n').replace(/\r\n/g, '\n');
   text = text.replace(/<br\s*\/?>/gi, '\n');
   text = text.replace(/<\/?[^>]+>/g, '');
-  return text.trim();
+  return rewriteSubtitleText(text.trim());
 }
 
 function vttStamp(seconds: number) {
@@ -400,7 +419,10 @@ function languageLabel(language: string, name: string, index: number) {
   const lang = language.toLowerCase();
   if (lang === 'per' || lang === 'fas' || lang === 'fa') return 'فارسی';
   if (lang === 'eng' || lang === 'en') return 'English';
-  if (name && !/donyayeserial/i.test(name)) return name;
+  if (name) {
+    const cleaned = rewriteBrandText(name).trim();
+    if (cleaned && cleaned !== 'دیو مووی') return cleaned;
+  }
   return language || `زیرنویس ${index + 1}`;
 }
 
@@ -546,7 +568,7 @@ export async function extractMkvTextSubtitles(
         id: `mkv-${track.number}`,
         language: bcp47(track.language),
         label: languageLabel(track.language, track.name, index),
-        name: track.name || languageLabel(track.language, track.name, index),
+        name: rewriteBrandText(track.name) || languageLabel(track.language, track.name, index),
         vtt,
       },
     ];

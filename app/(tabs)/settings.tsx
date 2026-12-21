@@ -73,6 +73,7 @@ export default function SettingsScreen() {
     <GlassScreen captureTabBarBlur>
       <SafeAreaView style={styles.safe} edges={['top']}>
         <ScrollView
+          style={styles.scroll}
           contentContainerStyle={[
             styles.content,
             { paddingBottom: tabBarPad, paddingHorizontal: gutter },
@@ -194,6 +195,9 @@ export default function SettingsScreen() {
 
 const styles = StyleSheet.create({
   safe: {
+    flex: 1,
+  },
+  scroll: {
     flex: 1,
   },
   content: {

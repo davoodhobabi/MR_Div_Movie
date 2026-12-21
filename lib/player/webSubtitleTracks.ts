@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import { authorizedFetch } from '../auth/http';
 import { webCatalogApiUrl } from '../catalog/webProxy';
 import { pickPreferredSubtitle } from './subtitlePicker';
+import { rewriteSubtitleText } from './subtitleText';
 import {
   extractMkvTextSubtitles,
   setMkvRequestUrlRewriter,
@@ -71,21 +72,29 @@ video::cue {
   position: absolute;
   left: 0;
   right: 0;
-  z-index: 3;
+  z-index: 4;
   display: flex;
   justify-content: center;
+  align-items: flex-end;
   pointer-events: none;
-  padding: 0 8%;
+  padding: 0 5%;
   box-sizing: border-box;
 }
 [data-dmovie-sub-overlay] span {
+  display: inline-block;
+  max-width: 100%;
+  box-sizing: border-box;
   color: #f5f7fb;
-  background-color: rgba(0, 0, 0, 0.58);
+  background-color: rgba(0, 0, 0, 0.72);
   font-family: Tahoma, "Vazirmatn", "Segoe UI", sans-serif;
-  font-size: 1.05em;
-  line-height: 1.35;
+  font-size: 1.15em;
+  line-height: 1.45;
   white-space: pre-line;
+  overflow-wrap: anywhere;
   text-align: center;
+  direction: rtl;
+  unicode-bidi: plaintext;
+  padding: 0.12em 0.5em;
 }
 `;
   document.head.appendChild(style);
@@ -405,7 +414,9 @@ function ensureOverlay(video: HTMLVideoElement) {
   if (!overlay) {
     overlay = document.createElement('div');
     overlay.setAttribute(OVERLAY_ATTR, '1');
-    overlay.appendChild(document.createElement('span'));
+    const caption = document.createElement('span');
+    caption.dir = 'auto';
+    overlay.appendChild(caption);
     subtitleOverlays.set(video, overlay);
   }
   if (overlay.parentElement !== parent || parent.lastElementChild !== overlay) {
@@ -434,39 +445,26 @@ function paintSubtitle(video: HTMLVideoElement, time: number, visible: boolean) 
 
 function bindSubtitleClock(video: HTMLVideoElement) {
   subtitleClocks.get(video)?.();
-  let presented = Number.isFinite(video.currentTime) ? video.currentTime : 0;
   let frameId = 0;
   let stopped = false;
-
-  const acceptPresented = (mediaTime: number) => {
-    const current = video.currentTime;
-    if (!Number.isFinite(mediaTime) || !Number.isFinite(current)) return;
-    if (mediaTime < 8 && current > mediaTime + 8) return;
-    presented = mediaTime;
-  };
 
   const paint = () => {
     if (stopped) return;
     const visible =
       !video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
-    paintSubtitle(video, presented, visible);
+    const time = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+    paintSubtitle(video, time, visible);
   };
 
-  const onSeeking = () => {
-    presented = Number.isFinite(video.currentTime) ? video.currentTime : presented;
-    paint();
-  };
-
-  const onFrame = (_now: number, meta: VideoFrameCallbackMetadata) => {
+  const onFrame = () => {
     if (stopped) return;
-    acceptPresented(meta.mediaTime);
     paint();
     frameId = video.requestVideoFrameCallback(onFrame);
   };
 
-  video.addEventListener('seeking', onSeeking);
-  video.addEventListener('seeked', onSeeking);
-  video.addEventListener('emptied', onSeeking);
+  video.addEventListener('seeking', paint);
+  video.addEventListener('seeked', paint);
+  video.addEventListener('emptied', paint);
   video.addEventListener('waiting', paint);
   video.addEventListener('playing', paint);
   video.addEventListener('timeupdate', paint);
@@ -479,9 +477,9 @@ function bindSubtitleClock(video: HTMLVideoElement) {
   const stop = () => {
     if (stopped) return;
     stopped = true;
-    video.removeEventListener('seeking', onSeeking);
-    video.removeEventListener('seeked', onSeeking);
-    video.removeEventListener('emptied', onSeeking);
+    video.removeEventListener('seeking', paint);
+    video.removeEventListener('seeked', paint);
+    video.removeEventListener('emptied', paint);
     video.removeEventListener('waiting', paint);
     video.removeEventListener('playing', paint);
     video.removeEventListener('timeupdate', paint);
@@ -615,7 +613,7 @@ function attachTracks(video: HTMLVideoElement, tracks: ExtractedSubtitleTrack[])
     el.kind = 'subtitles';
     el.srclang = track.language || 'fa';
     el.label = track.label;
-    el.src = blobUrlFor(track.vtt);
+    el.src = blobUrlFor(rewriteSubtitleText(track.vtt));
     video.appendChild(el);
   }
   const reveal = () => applyTrackModes(video, preferredId);

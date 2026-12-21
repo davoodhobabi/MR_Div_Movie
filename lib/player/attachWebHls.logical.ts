@@ -2,6 +2,14 @@ type HlsFragState = {
   streamController?: { fragCurrent?: { start?: number } };
 };
 
+export function unexpectedPlaybackReset(
+  previous: number,
+  current: number,
+  seeking: boolean,
+): boolean {
+  return !seeking && previous > 8 && Number.isFinite(current) && current < 1;
+}
+
 export function hlsResumeLoadPosition(
   video: HTMLVideoElement,
   hls: HlsFragState,

@@ -1,3 +1,4 @@
+import { rewriteBrandText } from '../player/subtitleText';
 import { paintTick, waitUntilIdle } from './idleWork';
 import type {
   CatalogEdition,
@@ -30,7 +31,7 @@ function normalizeSource(value: unknown): CatalogSource | null {
   }
 
   return {
-    title: source.title.trim(),
+    title: rewriteBrandText(source.title.trim()),
     url: source.url.trim(),
     size: source.size.trim(),
     edition: source.edition,
@@ -68,7 +69,7 @@ function normalizeQualityOption(value: unknown): SeriesQualityOption | null {
   }
   return {
     edition: option.edition,
-    quality: option.quality.trim(),
+    quality: rewriteBrandText(option.quality.trim()),
     folderUrl: option.folderUrl.trim(),
     episodeCount:
       typeof option.episodeCount === 'number' && Number.isFinite(option.episodeCount)

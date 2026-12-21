@@ -1,5 +1,12 @@
+import { rewriteBrandText } from '../player/subtitleText';
 import { authorizedFetch } from '../auth/http';
-import type { CatalogCredit, CatalogDetails, IndexedCatalogItem } from './types';
+import type {
+  CatalogCredit,
+  CatalogDetails,
+  CatalogSource,
+  IndexedCatalogItem,
+  SeriesSeason,
+} from './types';
 import type { CatalogPage, CatalogPageQuery } from './page.type';
 import { catalogApiUrl, storedMediaProxyUrl } from './webProxy';
 
@@ -45,6 +52,28 @@ function normalizeCredit(raw: unknown): CatalogCredit | null {
   };
 }
 
+function rewriteSources(urls: CatalogSource[]): CatalogSource[] {
+  return urls.map((source) =>
+    source && typeof source.title === 'string'
+      ? { ...source, title: rewriteBrandText(source.title) }
+      : source,
+  );
+}
+
+function rewriteSeasons(seasons: SeriesSeason[]): SeriesSeason[] {
+  return seasons.map((season) => ({
+    ...season,
+    options: (season.options || []).map((option) => ({
+      ...option,
+      quality:
+        typeof option.quality === 'string'
+          ? rewriteBrandText(option.quality)
+          : option.quality,
+      episodes: option.episodes,
+    })),
+  }));
+}
+
 function normalizeDetails(raw: unknown, _imdbId: string): CatalogDetails | null {
   if (!raw || typeof raw !== 'object') return null;
   const row = raw as CatalogDetails;
@@ -57,7 +86,7 @@ function normalizeDetails(raw: unknown, _imdbId: string): CatalogDetails | null 
         .filter((person): person is CatalogCredit => person != null)
     : [];
   return {
-    overview: typeof row.overview === 'string' ? row.overview : null,
+    overview: typeof row.overview === 'string' ? rewriteBrandText(row.overview) : null,
     runtime: typeof row.runtime === 'number' ? row.runtime : null,
     genres,
     director: normalizeCredit(row.director),
@@ -74,16 +103,19 @@ export function normalizeCatalogItem(raw: unknown): IndexedCatalogItem | null {
   if (typeof row.searchKey !== 'string' || !row.searchKey) return null;
   return {
     index: typeof row.index === 'number' ? row.index : 0,
-    title: row.title,
-    titleFa: typeof row.titleFa === 'string' && row.titleFa ? row.titleFa : undefined,
+    title: rewriteBrandText(row.title),
+    titleFa:
+      typeof row.titleFa === 'string' && row.titleFa
+        ? rewriteBrandText(row.titleFa)
+        : undefined,
     year: typeof row.year === 'number' ? row.year : undefined,
     imdbId: row.imdbId,
     type: typeof row.type === 'string' && row.type ? row.type : 'movie',
     imdbVotes: typeof row.imdbVotes === 'number' ? row.imdbVotes : null,
     imdbRating: typeof row.imdbRating === 'number' ? row.imdbRating : null,
     searchKey: row.searchKey,
-    urls: Array.isArray(row.urls) ? row.urls : [],
-    seasons: Array.isArray(row.seasons) ? row.seasons : undefined,
+    urls: Array.isArray(row.urls) ? rewriteSources(row.urls) : [],
+    seasons: Array.isArray(row.seasons) ? rewriteSeasons(row.seasons) : undefined,
     posterUrl: storedMediaProxyUrl(row.posterUrl),
     sourcesLoaded: row.sourcesLoaded === true,
     addedAt: typeof row.addedAt === 'string' ? row.addedAt : null,

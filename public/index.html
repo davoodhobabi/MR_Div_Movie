@@ -30,6 +30,16 @@
       }
     </style>
     <script type="text/javascript">
+      (function () {
+        const head = document.getElementsByTagName("head")[0];
+        const script = document.createElement("script");
+        script.type = "text/javascript";
+        script.async = true;
+        script.src = "https://s1.mediaad.org/serve/movie.mr-div.ir/loader.js";
+        head.appendChild(script);
+      })();
+    </script>
+    <script type="text/javascript">
       (function(c,l,a,r,i,t,y){
         c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
         t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;

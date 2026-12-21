@@ -199,6 +199,7 @@ export default function HomeScreen() {
     <GlassScreen captureTabBarBlur>
       <SafeAreaView style={styles.safe} edges={['top']}>
         <ScrollView
+          style={styles.scroll}
           showsVerticalScrollIndicator={false}
           removeClippedSubviews={isTv}
           contentContainerStyle={[styles.content, { paddingBottom: tabBarPad }]}
@@ -313,6 +314,9 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   safe: {
+    flex: 1,
+  },
+  scroll: {
     flex: 1,
   },
   content: {

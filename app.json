@@ -2,7 +2,7 @@
   "expo": {
     "name": "MrDiv_Movie",
     "slug": "DMovie",
-    "version": "1.0.51",
+    "version": "1.0.52",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "dmovie",
@@ -27,7 +27,7 @@
     },
     "android": {
       "package": "com.dmovie.app",
-      "versionCode": 10051,
+      "versionCode": 10052,
       "adaptiveIcon": {
         "backgroundColor": "#000000",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -58,7 +58,7 @@
       "./plugins/withOkHttpUserAgent.js",
       "./plugins/withAndroidNavInset.js",
       "./plugins/withAndroidTv.js",
-      "expo-build-properties",
+      "./plugins/withTapsell.js",
       "expo-sqlite",
       [
         "expo-screen-orientation",
@@ -89,5 +89,8 @@
         }
       ]
     ]
+  },
+  "react-native-tapsell-mediation": {
+    "AutoInit": false
   }
 }

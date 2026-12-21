@@ -12,7 +12,6 @@ const zlib = require('zlib');
 const { getState, openCatalogDb } = require('./catalogDb.cjs');
 const { loadPerson } = require('./personApi.cjs');
 const { pickDisplayOverview } = require('./persianEnrich.cjs');
-
 const IMDB_RE = /^tt\d{5,}$/i;
 
 const GENRE_FA = {
@@ -633,47 +632,55 @@ function handleCatalog(req, res, parsed) {
     return true;
   }
 
-  if (pathname === '/api/catalog/version') {
-    const count = Number(getState(conn, 'count') || '0');
-    sendJson(res, 200, {
-      revision: getState(conn, 'revision') || '0',
-      updatedAt: getState(conn, 'updated_at') || null,
-      count: Number.isFinite(count) ? count : 0,
-    });
-    return true;
-  }
-
-  if (pathname === '/api/catalog/fresh') {
-    sendJson(res, 200, loadFresh(conn));
-    return true;
-  }
-
-  if (pathname === '/api/catalog/page') {
-    sendJson(res, 200, loadPage(conn, parsed.searchParams));
-    return true;
-  }
-
-  if (pathname === '/api/catalog/genres') {
-    const type = parsed.searchParams.get('type');
-    sendJson(res, 200, {
-      genres: loadGenreNames(conn, type === 'movie' || type === 'series' ? type : ''),
-    });
-    return true;
-  }
-
-  if (pathname === '/api/catalog/index') {
-    const payload = loadIndex(conn);
-    if (etagMatches(req.headers['if-none-match'], payload.etag)) {
-      res.statusCode = 304;
-      res.setHeader('ETag', payload.etag);
-      res.setHeader('Cache-Control', 'public, max-age=3600');
-      res.end();
+  try {
+    if (pathname === '/api/catalog/version') {
+      const count = Number(getState(conn, 'count') || '0');
+      sendJson(res, 200, {
+        revision: getState(conn, 'revision') || '0',
+        updatedAt: getState(conn, 'updated_at') || null,
+        count: Number.isFinite(count) ? count : 0,
+      });
       return true;
     }
-    sendBody(req, res, payload.json, {
-      etag: payload.etag,
-      gzip: payload.gzip,
-      cacheControl: 'public, max-age=3600',
+
+    if (pathname === '/api/catalog/fresh') {
+      sendJson(res, 200, loadFresh(conn));
+      return true;
+    }
+
+    if (pathname === '/api/catalog/page') {
+      sendJson(res, 200, loadPage(conn, parsed.searchParams));
+      return true;
+    }
+
+    if (pathname === '/api/catalog/genres') {
+      const type = parsed.searchParams.get('type');
+      sendJson(res, 200, {
+        genres: loadGenreNames(conn, type === 'movie' || type === 'series' ? type : ''),
+      });
+      return true;
+    }
+
+    if (pathname === '/api/catalog/index') {
+      const payload = loadIndex(conn);
+      if (etagMatches(req.headers['if-none-match'], payload.etag)) {
+        res.statusCode = 304;
+        res.setHeader('ETag', payload.etag);
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.end();
+        return true;
+      }
+      sendBody(req, res, payload.json, {
+        etag: payload.etag,
+        gzip: payload.gzip,
+        cacheControl: 'public, max-age=3600',
+      });
+      return true;
+    }
+  } catch (err) {
+    sendJson(res, 503, {
+      error: 'CATALOG_QUERY',
+      detail: err instanceof Error ? err.message : String(err),
     });
     return true;
   }
@@ -709,12 +716,19 @@ function handleCatalog(req, res, parsed) {
       sendJson(res, 400, { error: 'BAD_ID' });
       return true;
     }
-    const title = loadTitle(conn, imdbId);
-    if (!title) {
-      sendJson(res, 404, { error: 'NOT_FOUND' });
-      return true;
+    try {
+      const title = loadTitle(conn, imdbId);
+      if (!title) {
+        sendJson(res, 404, { error: 'NOT_FOUND' });
+        return true;
+      }
+      sendJson(res, 200, title);
+    } catch (err) {
+      sendJson(res, 503, {
+        error: 'CATALOG_QUERY',
+        detail: err instanceof Error ? err.message : String(err),
+      });
     }
-    sendJson(res, 200, title);
     return true;
   }
 

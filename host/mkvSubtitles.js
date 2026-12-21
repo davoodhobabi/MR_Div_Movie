@@ -2,11 +2,12 @@
 /** Extract text subtitle tracks from a remote MKV using HTTP Range + Cues. */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.setMkvRequestUrlRewriter = setMkvRequestUrlRewriter;
+exports.setMkvRangeFetcher = setMkvRangeFetcher;
 exports.extractMkvTextSubtitles = extractMkvTextSubtitles;
 const HEADER_BYTES = 65_536;
 const CUES_LIMIT = 2_000_000;
-const BLOCK_WINDOW = 2_048;
-const FETCH_CONCURRENCY = 10;
+const BLOCK_WINDOW = 8_192;
+const FETCH_CONCURRENCY = 4;
 const TEXT_CODECS = new Set([
     'S_TEXT/UTF8',
     'S_TEXT/ASCII',
@@ -102,11 +103,19 @@ function readElement(buf) {
     }
 }
 let rewriteRequestUrl = (url) => url;
+let rangeFetcher = null;
 /** Web-only: send Range reads through a same-origin proxy that can reach the CDN. */
 function setMkvRequestUrlRewriter(fn) {
     rewriteRequestUrl = fn;
 }
+/** Node host: bypass broken `fetch` with native HTTPS Range reads. */
+function setMkvRangeFetcher(fn) {
+    rangeFetcher = fn;
+}
 async function fetchRange(url, start, length, signal) {
+    if (rangeFetcher) {
+        return rangeFetcher(url, start, length, signal);
+    }
     const end = start + Math.max(1, length) - 1;
     const response = await fetch(rewriteRequestUrl(url), {
         method: 'GET',
@@ -278,7 +287,7 @@ function parseCues(payload, wanted) {
     return cues;
 }
 function findElementStart(window, ids) {
-    const max = Math.min(16, window.length - 2);
+    const max = Math.min(64, window.length - 2);
     for (let i = 0; i <= max; i++) {
         try {
             const { id } = readId(window, i);
@@ -347,6 +356,22 @@ function stripAss(text) {
     const body = comma.length >= 9 ? comma.slice(8).join(',') : text;
     return body.replace(/\{[^}]*\}/g, '').replace(/\\[nNh]/gi, '\n');
 }
+const BRAND_SITE = 'https://movie.mr-div.ir';
+
+function rewriteBrandText(text) {
+    return String(text)
+        .replace(
+        /(?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me|instagram\.com|rubika\.ir|eitaa\.com|splus\.ir|ble\.ir|daramet\.com)\/[^\s)\]]*donya[\s._-]*ye[\s._-]*serial[^\s)\]]*/gi,
+        BRAND_SITE,
+    )
+        .replace(
+        /(?:https?:\/\/)?(?:www\.)?(?:[a-z0-9-]+\.)*(?:donyayeserial|donya[\s._-]*ye[\s._-]*serial)\.(?:com|ir|net|org|xyz|top|info|me)(?:\/[^\s)\]]*?)?(?=$|[\s)\]،.])/gi,
+        BRAND_SITE,
+    )
+        .replace(/donya[\s._-]*ye[\s._-]*serial/gi, 'دیو مووی')
+        .replace(/دن[یي]ا[یي][\s\u200c]*سر[یي]ال/g, 'دیو مووی');
+}
+
 function normalizeCueText(raw, codec) {
     let text = decodeText(raw).replace(/\0/g, '').trim();
     if (!text)
@@ -356,7 +381,7 @@ function normalizeCueText(raw, codec) {
     text = text.replace(/\\N/g, '\n').replace(/\\n/g, '\n').replace(/\r\n/g, '\n');
     text = text.replace(/<br\s*\/?>/gi, '\n');
     text = text.replace(/<\/?[^>]+>/g, '');
-    return text.trim();
+    return rewriteBrandText(text.trim());
 }
 function vttStamp(seconds) {
     const ms = Math.max(0, Math.round(seconds * 1000));
@@ -386,8 +411,11 @@ function languageLabel(language, name, index) {
         return 'فارسی';
     if (lang === 'eng' || lang === 'en')
         return 'English';
-    if (name && !/donyayeserial/i.test(name))
-        return name;
+    if (name) {
+        const cleaned = rewriteBrandText(name).trim();
+        if (cleaned && cleaned !== 'دیو مووی')
+            return cleaned;
+    }
     return language || `زیرنویس ${index + 1}`;
 }
 function bcp47(language) {
@@ -517,7 +545,7 @@ async function extractMkvTextSubtitles(url, signal) {
                 id: `mkv-${track.number}`,
                 language: bcp47(track.language),
                 label: languageLabel(track.language, track.name, index),
-                name: track.name || languageLabel(track.language, track.name, index),
+                name: rewriteBrandText(track.name) || languageLabel(track.language, track.name, index),
                 vtt,
             },
         ];

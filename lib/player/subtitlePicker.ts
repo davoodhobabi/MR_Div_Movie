@@ -1,4 +1,5 @@
 import type { SubtitleTrack } from 'expo-video';
+import { rewriteBrandText } from './subtitleText';
 
 const PERSIAN = new Set([
   'fa',
@@ -74,7 +75,7 @@ export function pickPreferredSubtitle(
 
 export function subtitleLabel(track: SubtitleTrack | null): string {
   if (!track) return '';
-  return track.label || track.name || track.language || 'Sub';
+  return rewriteBrandText(track.label || track.name || track.language || 'Sub');
 }
 
 /**

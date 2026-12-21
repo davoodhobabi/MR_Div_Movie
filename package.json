@@ -1,12 +1,13 @@
 {
   "name": "dmovie",
-  "version": "1.0.51",
+  "version": "1.0.52",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/metro-runtime": "~57.0.15",
     "@expo/vector-icons": "^15.0.2",
     "@lunarr/vlc-player": "^2.1.1",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-native-tapsell-mediation/tapsell": "1.4.0-alpha05",
     "expo": "~57.0.20",
     "expo-blur": "~57.0.3",
     "expo-build-properties": "~57.0.17",
@@ -36,7 +37,9 @@
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "~4.26.0",
     "react-native-svg": "15.15.4",
-    "react-native-web": "^0.21.2"
+    "react-native-web": "^0.21.2",
+    "react-native-webview": "13.16.1",
+    "tapsell-sdk-js": "^0.1.4"
   },
   "devDependencies": {
     "@types/react": "~19.2.2",
@@ -48,6 +51,8 @@
     "catalog:persian": "node host/update-catalog.cjs --persian-only",
     "catalog:remote": "node scripts/remote-catalog.cjs update",
     "catalog:remote:restart": "node scripts/remote-catalog.cjs restart",
+    "host:remote:npm": "node scripts/remote-catalog.cjs npm-install",
+    "deploy:host-deps": "node scripts/ftp-upload-host-deps.cjs",
     "catalog:remote:version": "node scripts/remote-catalog.cjs version",
     "setup:ssh": "node scripts/setup-ssh-once.cjs",
     "start": "expo start --dev-client",

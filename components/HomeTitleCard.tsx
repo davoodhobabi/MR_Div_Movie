@@ -4,16 +4,19 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { strings } from '../constants/strings';
 import { colors, fonts, radii } from '../constants/theme';
+import { useLayout } from '../lib/layout';
 import { usePosterUrl } from '../lib/catalog/poster';
 import { catalogScores } from '../lib/catalog/rating';
 import { isSeriesItem } from '../lib/catalog/types';
 import { ltrProps, ltrStyle } from '../lib/rtl';
 import { useIsTv, useTvFocus } from '../lib/tv';
 import {
+  homeTitleCardActionIcons,
   homeTitleCardActionLabels,
   homeTitleCardFrame,
   homeTitleGenreTags,
   useHomeTitleCardActions,
+  watchingCardSize,
 } from './HomeTitleCard.logical';
 import { homeTitleCardStyles } from './HomeTitleCard.style';
 import type { HomeTitleCardProps } from './HomeTitleCard.type';
@@ -75,6 +78,10 @@ function HomeTitleCardInner({
     actions.open && actions.mode
       ? homeTitleCardActionLabels(actions.mode, favorited)
       : null;
+  const actionIcons =
+    actions.open && actions.mode
+      ? homeTitleCardActionIcons(actions.mode, favorited)
+      : null;
   const percent =
     typeof progress === 'number'
       ? Math.round(Math.max(0, Math.min(1, progress)) * 100)
@@ -94,6 +101,93 @@ function HomeTitleCardInner({
     }
     setPosterFailed(true);
   };
+
+  const screen = useLayout();
+  if (watching) {
+    const card = watchingCardSize(screen.width, screen.gutter, isTv);
+    const displayTitle = persian || item.title;
+    return (
+      <View style={[homeTitleCardStyles.watchCard, { width: card.width, height: card.height }]}>
+        <Pressable
+          onPress={onPress}
+          style={[homeTitleCardStyles.watchPoster, { width: card.posterWidth }]}
+          accessibilityRole="button"
+          accessibilityLabel={strings.resumePlayback}
+        >
+          {showPoster ? (
+            <PosterImage
+              uri={posterSourceUri as string}
+              style={styles.fill}
+              resizeMode="cover"
+              recyclingKey={item.imdbId}
+              onError={retryPoster}
+            />
+          ) : (
+            <View style={[styles.fill, styles.placeholder]}>
+              <Ionicons
+                name={isSeriesItem(item) ? 'tv-outline' : 'film-outline'}
+                size={28}
+                color={colors.textDim}
+              />
+            </View>
+          )}
+        </Pressable>
+        <Pressable
+          onPress={onPress}
+          style={homeTitleCardStyles.watchCopy}
+          accessibilityRole="button"
+          accessibilityLabel={`${displayTitle}، ${subtitle ?? strings.resumePlayback}`}
+        >
+          <Text style={homeTitleCardStyles.watchKicker}>{strings.continueWatchingKicker}</Text>
+          <Text style={homeTitleCardStyles.watchTitle} numberOfLines={1}>
+            {displayTitle}
+          </Text>
+          <View style={homeTitleCardStyles.watchMeta}>
+            {rating ? (
+              <View style={styles.rating}>
+                <Ionicons name="star" size={11} color={colors.gold} />
+                <Text style={styles.ratingText}>{rating}</Text>
+              </View>
+            ) : null}
+            {year ? <Text style={styles.metaText}>{year}</Text> : null}
+          </View>
+          {subtitle ? (
+            <Text style={homeTitleCardStyles.watchStatus} numberOfLines={1}>
+              {subtitle}
+            </Text>
+          ) : null}
+          <View style={homeTitleCardStyles.watchProgress}>
+            <View
+              style={[
+                homeTitleCardStyles.watchProgressFill,
+                { width: `${Math.max(6, Math.min(100, percent ?? 0))}%` },
+              ]}
+            />
+          </View>
+        </Pressable>
+        <View style={homeTitleCardStyles.watchActions}>
+          <TvPressable
+            onPress={onPress}
+            hasTVPreferredFocus={isTv}
+            style={homeTitleCardStyles.watchResume}
+            accessibilityRole="button"
+            accessibilityLabel={strings.resumePlayback}
+          >
+            <Ionicons name="play" size={20} color={colors.text} />
+          </TvPressable>
+          <TvPressable
+            onPress={onRemoveWatching}
+            disabled={!onRemoveWatching}
+            style={homeTitleCardStyles.watchRemove}
+            accessibilityRole="button"
+            accessibilityLabel={strings.removeFromPlayback}
+          >
+            <Ionicons name="trash-outline" size={20} color={colors.textMuted} />
+          </TvPressable>
+        </View>
+      </View>
+    );
+  }
 
   const mark = watching ? (
     isTv ? null : (
@@ -320,7 +414,7 @@ function HomeTitleCardInner({
         <View pointerEvents="none" style={styles.tvFocusRing} />
       ) : null}
       {mark}
-      {actionLabels ? (
+      {actionLabels && actionIcons ? (
         <View style={homeTitleCardStyles.actions}>
           <TvPressable
             hasTVPreferredFocus
@@ -331,7 +425,7 @@ function HomeTitleCardInner({
             accessibilityRole="button"
             accessibilityLabel={actionLabels.primary}
           >
-            <Text style={homeTitleCardStyles.actionLabel}>{actionLabels.primary}</Text>
+            <Ionicons name={actionIcons.primary} size={26} color={colors.text} />
           </TvPressable>
           <TvPressable
             onPress={actions.onSecondary}
@@ -341,7 +435,11 @@ function HomeTitleCardInner({
             accessibilityRole="button"
             accessibilityLabel={actionLabels.secondary}
           >
-            <Text style={homeTitleCardStyles.actionLabel}>{actionLabels.secondary}</Text>
+            <Ionicons
+              name={actionIcons.secondary}
+              size={26}
+              color={actionIcons.secondary === 'heart' ? colors.accent : colors.text}
+            />
           </TvPressable>
         </View>
       ) : null}

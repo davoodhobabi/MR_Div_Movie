@@ -2,6 +2,7 @@ import Hls from 'hls.js';
 import type { AttachWebHlsHooks } from './attachWebHls.type';
 import {
   hlsResumeLoadPosition,
+  unexpectedPlaybackReset,
   useNativeHlsPlayback,
 } from './attachWebHls.logical';
 
@@ -75,22 +76,39 @@ export async function attachWebHls(
   const startPosition = seekTo > 1 ? seekTo : -1;
   const hls = new Hls({
     startPosition,
-    maxBufferHole: 4.5,
-    nudgeMaxRetry: 12,
+    maxBufferHole: 1,
+    maxBufferLength: 30,
+    maxMaxBufferLength: 60,
+    nudgeMaxRetry: 2,
     fragLoadingTimeOut: 120000,
     manifestLoadingTimeOut: 30000,
     fragLoadingMaxRetry: 8,
     levelLoadingMaxRetry: 4,
-    stretchShortVideoTrack: true,
-    forceKeyFrameOnDiscontinuity: true,
-    maxBufferLength: 120,
-    backBufferLength: 45,
+    stretchShortVideoTrack: false,
+    backBufferLength: 30,
   });
   hlsByVideo.set(video, hls);
   let fatal = false;
   let readySent = false;
   let lastKnownTime = seekTo > 1 ? seekTo : 0;
   let mediaRecoveries = 0;
+  let restoring = false;
+  let userSeeking = false;
+
+  const restore = (time: number) => {
+    if (disposed || restoring || time < 1) return;
+    restoring = true;
+    try {
+      hls.stopLoad();
+      hls.startLoad(time);
+      video.currentTime = time;
+    } catch {
+      // Seek can race teardown.
+    }
+    window.setTimeout(() => {
+      restoring = false;
+    }, 1200);
+  };
 
   const sendReady = () => {
     if (disposed || fatal || readySent) return;
@@ -102,18 +120,28 @@ export async function attachWebHls(
   hls.loadSource(url);
 
   const onClock = () => {
-    if (Number.isFinite(video.currentTime) && video.currentTime > 0.05) {
-      lastKnownTime = video.currentTime;
+    const current = video.currentTime;
+    if (!Number.isFinite(current)) return;
+    if (userSeeking || video.seeking) {
+      lastKnownTime = current;
+      return;
     }
+    if (unexpectedPlaybackReset(lastKnownTime, current, false)) {
+      restore(lastKnownTime);
+      return;
+    }
+    lastKnownTime = current;
+  };
+  const onSeeking = () => {
+    userSeeking = true;
+  };
+  const onSeeked = () => {
+    userSeeking = false;
+    if (Number.isFinite(video.currentTime)) lastKnownTime = video.currentTime;
   };
   video.addEventListener('timeupdate', onClock);
-
-  hls.on(Hls.Events.FRAG_BUFFERED, (_, data) => {
-    const start = data.frag?.start;
-    if (Number.isFinite(start) && (start as number) > 0.05) {
-      lastKnownTime = Math.max(lastKnownTime, start as number);
-    }
-  });
+  video.addEventListener('seeking', onSeeking);
+  video.addEventListener('seeked', onSeeked);
 
   hls.on(Hls.Events.MANIFEST_PARSED, () => {
     if (disposed || fatal) return;
@@ -146,9 +174,11 @@ export async function attachWebHls(
       return;
     }
     if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-      if (mediaRecoveries < 1) {
+      if (mediaRecoveries < 2) {
         mediaRecoveries += 1;
+        const resume = lastKnownTime;
         hls.recoverMediaError();
+        if (resume > 1) restore(resume);
         return;
       }
     }
@@ -168,6 +198,8 @@ export async function attachWebHls(
     fatal = true;
     hlsByVideo.delete(video);
     video.removeEventListener('timeupdate', onClock);
+    video.removeEventListener('seeking', onSeeking);
+    video.removeEventListener('seeked', onSeeked);
     try {
       video.pause();
     } catch {

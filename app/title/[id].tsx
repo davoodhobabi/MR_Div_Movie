@@ -37,6 +37,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MediaadSlot } from '../../components/MediaadSlot';
 import VideoPlayer from '../../components/VideoPlayer';
 
 // Keep player behind Suspense for loading fallback; static import avoids Metro HMR
@@ -148,7 +149,8 @@ export default function TitleScreen() {
     },
   );
   const showPoster = Boolean(posterUrl) && !posterFailed;
-  const idle = !playback;
+  const showingPlayer = Boolean(playback);
+  const idle = !showingPlayer;
 
   useEffect(() => {
     setPosterFailed(false);
@@ -275,7 +277,7 @@ export default function TitleScreen() {
     startPlayback({
       uri: episode.url,
       referer: option.folderUrl,
-      title: episode.name,
+      title: strings.episodeLabel(place.index),
       edition: option.edition,
       key: episode.url,
       episodeIndex: place.index,
@@ -294,7 +296,7 @@ export default function TitleScreen() {
       startPlayback({
         uri: next.url,
         referer: queue.option.folderUrl,
-        title: next.name,
+        title: strings.episodeLabel(nextIndex),
         edition: queue.option.edition,
         key: next.url,
         episodeIndex: nextIndex,
@@ -312,7 +314,7 @@ export default function TitleScreen() {
     startPlayback({
       uri: first.url,
       referer: option.folderUrl,
-      title: first.name,
+      title: strings.episodeLabel(1),
       edition: option.edition,
       key: first.url,
       episodeIndex: 1,
@@ -323,7 +325,7 @@ export default function TitleScreen() {
 
   const onDownloadEpisode = (episode: FolderEpisode) => {
     if (!episode.url.trim()) {
-      Alert.alert(episode.name, strings.sourceUnavailable);
+      Alert.alert(strings.pickEpisode, strings.sourceUnavailable);
       return;
     }
     void Linking.openURL(encodeMediaUrl(episode.url));
@@ -383,10 +385,10 @@ export default function TitleScreen() {
       <View
         style={[
           styles.split,
-          (playback || wideIdle) && wide && styles.splitWide,
+          (showingPlayer || wideIdle) && wide && styles.splitWide,
         ]}
       >
-        {playback ? (
+        {showingPlayer ? (
           <View
             style={[
               styles.playerDock,
@@ -396,6 +398,7 @@ export default function TitleScreen() {
               playerFullscreen && styles.playerDockFullscreen,
             ]}
           >
+            {playback ? (
             <Suspense
               fallback={
                 <View style={styles.playerLoading}>
@@ -432,7 +435,15 @@ export default function TitleScreen() {
                 }}
               />
             </Suspense>
-            {playerFullscreen ? null : (
+            ) : (
+              <View style={styles.playerLoading}>
+                <ActivityIndicator color={colors.accent} />
+                <Text style={styles.placeholderTitle}>
+                  {strings.playbackLoading}
+                </Text>
+              </View>
+            )}
+            {playerFullscreen || !playback ? null : (
               <Glass {...ltrProps} style={[styles.nowPlaying, ltrStyle]}>
                 <View style={styles.liveDot} />
                 <Text style={styles.nowPlayingLabel}>
@@ -667,6 +678,8 @@ export default function TitleScreen() {
                 </View>
               ))
             )}
+
+            <MediaadSlot />
 
             {item.details ? <TitleCast details={item.details} /> : null}
           </View>

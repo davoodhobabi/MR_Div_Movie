@@ -169,7 +169,7 @@ export function SeriesPicker({
                       disabled={!ready || !quality}
                       accessibilityRole="button"
                       accessibilityState={{ selected: active, disabled: !ready }}
-                      accessibilityLabel={`${strings.tapToPlay} · ${episode.name}`}
+                      accessibilityLabel={`${strings.tapToPlay} · ${strings.episodeLabel(index + 1)}`}
                       style={({ pressed }) => [
                         styles.iconWrap,
                         { backgroundColor: `${accent}22` },
@@ -190,7 +190,7 @@ export function SeriesPicker({
                       }
                       disabled={!ready || !quality}
                       accessibilityRole="button"
-                      accessibilityLabel={`${strings.downloadFile} · ${episode.name}`}
+                      accessibilityLabel={`${strings.downloadFile} · ${strings.episodeLabel(index + 1)}`}
                       style={({ pressed }) => [
                         styles.iconWrap,
                         { backgroundColor: `${accent}22` },
@@ -206,7 +206,7 @@ export function SeriesPicker({
                   </View>
                   <View style={styles.optionCopy}>
                     <Text style={styles.optionTitle} numberOfLines={2}>
-                      {episode.name}
+                      {strings.episodeLabel(index + 1)}
                     </Text>
                     {episode.size ? (
                       <Text style={styles.optionMeta}>
