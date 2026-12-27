@@ -7,6 +7,8 @@ export type LoginGateState = {
   email: string;
   password: string;
   confirm: string;
+  passwordVisible: boolean;
+  confirmVisible: boolean;
   error: string;
   sending: boolean;
   pairUrl: string;
@@ -22,6 +24,8 @@ export type LoginGateState = {
   setEmail: (value: string) => void;
   setPassword: (value: string) => void;
   setConfirm: (value: string) => void;
+  togglePasswordVisible: () => void;
+  toggleConfirmVisible: () => void;
   submit: () => void;
   showRegister: () => void;
   showLogin: () => void;

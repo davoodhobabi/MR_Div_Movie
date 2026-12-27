@@ -1,9 +1,11 @@
 import { loadEnv } from './env.logical.ts';
 import { applyCorsHeaders, runCompat, textResponse } from './http/http.logical.ts';
+import { fileResponse, resolveDownload, resolveStatic } from './http/static.logical.ts';
 import { mysqlPing } from './db/mysql.logical.ts';
 import { prepareV2 } from './auth/v2Api.ts';
 import { handleCatalog } from './catalog/catalogApi.ts';
 import { startCatalogSchedule } from './jobs/catalogSchedule.ts';
+import { startRequestedCatalogUpdate, stopRequestedCatalogUpdate } from './jobs/catalogFlags.logical.ts';
 import { extractMkvTextSubtitles, setMkvRangeFetcher } from './media/mkvSubtitles.ts';
 import { fetchCatalogRange } from './media/catalogFetch.ts';
 import { allowedCatalogMediaUrl } from './media/catalogMediaHosts.ts';
@@ -14,12 +16,17 @@ import { handleFolderListing, handleMediaRange, handleMediaResolve } from './med
 import { handleMediaCredits } from './media/mediaCredits.ts';
 import { ffmpegAvailable, getFfmpegPath, handleMediaStream } from './media/mediaStream.ts';
 import { handleMediaHls } from './media/mediaHls.ts';
+import { handleSupport } from './support/supportApi.ts';
+import { handleAdmin } from './admin/adminApi.ts';
+import { handlePush } from './push/pushApi.ts';
+import { startCheckSchedule } from './jobs/checkSchedule.ts';
 import type { CompatRequest, CompatResponse } from './http/http.type.ts';
 
 loadEnv();
 setMkvRangeFetcher(fetchCatalogRange);
 
 const PORT = Number(process.env.PORT || 3000);
+const UNIX_SOCKET = String(process.env.DMOVIE_LISTEN_UNIX || '').trim();
 
 function log(...args: unknown[]) {
   console.log(`[dmovie-api ${new Date().toISOString()}]`, ...args);
@@ -91,6 +98,9 @@ async function handleSubtitles(req: CompatRequest, res: CompatResponse, parsed: 
 async function dispatch(req: CompatRequest, res: CompatResponse) {
   let parsed = requestUrl(req);
   const isApi = parsed.pathname === '/health' || parsed.pathname.startsWith('/api/');
+  if (await handleAdmin(req, res)) return true;
+  if (await handleSupport(req, res)) return true;
+  if (await handlePush(req, res)) return true;
   if (parsed.pathname.startsWith('/api/v2/')) {
     const gate = await prepareV2(req, res);
     if (gate.done) return true;
@@ -117,20 +127,36 @@ async function dispatch(req: CompatRequest, res: CompatResponse) {
   return false;
 }
 
-Bun.serve({
-  port: PORT,
-  hostname: '0.0.0.0',
+function serveApp(request: Request) {
+  const url = new URL(request.url);
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return textResponse(405, 'METHOD');
+  }
+  const download = resolveDownload(url.pathname);
+  if (download) return fileResponse(download, request.method);
+  if (url.pathname.startsWith('/downloads/')) {
+    return textResponse(404, 'NOT_FOUND');
+  }
+  const file = resolveStatic(url.pathname);
+  if (!file) return textResponse(400, 'BAD_PATH');
+  return fileResponse(file, request.method);
+}
+
+const serveOptions = {
   idleTimeout: 255,
-  async fetch(request, server) {
+  async fetch(request: Request, server: { requestIP: (req: Request) => { address: string } | null }) {
     const url = new URL(request.url);
     const isApi = url.pathname === '/health' || url.pathname.startsWith('/api/');
     const remoteAddress = server.requestIP(request)?.address || '0';
     try {
       const response = await runCompat(request, remoteAddress, dispatch);
       if (!response) {
-        const missing = textResponse(404, 'NOT_FOUND');
-        if (isApi) applyCorsHeaders(missing.headers);
-        return missing;
+        if (isApi) {
+          const missing = textResponse(404, 'NOT_FOUND');
+          applyCorsHeaders(missing.headers);
+          return missing;
+        }
+        return serveApp(request);
       }
       if (isApi) applyCorsHeaders(response.headers);
       return response;
@@ -141,7 +167,24 @@ Bun.serve({
       return failed;
     }
   },
-});
+};
 
-log(`listening http://0.0.0.0:${PORT}`);
+if (UNIX_SOCKET) {
+  Bun.serve({
+    ...serveOptions,
+    unix: UNIX_SOCKET,
+  });
+  log(`listening unix:${UNIX_SOCKET}`);
+} else {
+  Bun.serve({
+    ...serveOptions,
+    port: PORT,
+    hostname: '0.0.0.0',
+  });
+  log(`listening http://0.0.0.0:${PORT}`);
+}
+
+stopRequestedCatalogUpdate();
+startRequestedCatalogUpdate();
 startCatalogSchedule();
+startCheckSchedule();

@@ -7,6 +7,8 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
 import { LoginGate } from '../components/LoginGate';
+import { PwaBootstrap } from '../components/PwaBootstrap';
+import { PushBootstrap } from '../components/PushBootstrap';
 import { TvPressable } from '../components/TvPressable';
 import { colors, fonts } from '../constants/theme';
 import { strings } from '../constants/strings';
@@ -72,6 +74,27 @@ function AppShell() {
         <Stack.Screen name="title/[id]" options={{ title: 'عنوان' }} />
         <Stack.Screen name="person/[id]" options={{ title: 'شخص' }} />
         <Stack.Screen
+          name="contact"
+          options={{
+            title: strings.contactTitle,
+            headerLeft: () => <StackBackButton />,
+          }}
+        />
+        <Stack.Screen
+          name="profile"
+          options={{
+            title: strings.profileTitle,
+            headerLeft: () => <StackBackButton />,
+          }}
+        />
+        <Stack.Screen
+          name="notifications"
+          options={{
+            title: strings.notificationsTitle,
+            headerLeft: () => <StackBackButton />,
+          }}
+        />
+        <Stack.Screen
           name="pair"
           options={{
             title: strings.loginPairTitle,
@@ -104,6 +127,7 @@ function SessionGate() {
   if (status !== 'in') return <LoginGate />;
   return (
     <CatalogProvider>
+      <PushBootstrap />
       <AppShell />
     </CatalogProvider>
   );
@@ -154,6 +178,7 @@ export default function RootLayout() {
 
   return (
     <View style={styles.root}>
+      <PwaBootstrap />
       <AuthProvider>
         <SessionGate />
       </AuthProvider>

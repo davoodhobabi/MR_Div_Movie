@@ -19,6 +19,7 @@
     "expo-image": "~57.0.5",
     "expo-linear-gradient": "~57.0.1",
     "expo-linking": "~57.0.9",
+    "expo-notifications": "~57.0.26",
     "expo-router": "~57.0.19",
     "expo-screen-orientation": "~57.0.2",
     "expo-secure-store": "~57.0.4",
@@ -53,14 +54,13 @@
     "catalog:remote": "node ../server/scripts/remote-catalog.cjs update",
     "catalog:remote:restart": "node ../server/scripts/remote-catalog.cjs restart",
     "host:remote:npm": "node ../server/scripts/remote-catalog.cjs npm-install",
-    "deploy:host-deps": "node ../server/scripts/ftp-upload-host-deps.cjs",
     "catalog:remote:version": "node ../server/scripts/remote-catalog.cjs version",
     "setup:ssh": "node ../server/scripts/setup-ssh-once.cjs",
     "start": "expo start --dev-client",
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "export:web": "expo export -p web",
+    "export:web": "expo export -p web && node scripts/write-web-version.cjs",
     "postinstall": "node scripts/patch-expo-video-ffmpeg.js",
     "catalog:from-html": "python3 scripts/html-to-catalog.py",
     "debug:apk": "bash scripts/install-debug.sh",
@@ -69,9 +69,8 @@
     "host:ffmpeg": "node ../server/scripts/ensure-host-ffmpeg.cjs",
     "deploy": "node ../server/scripts/deploy-site.cjs",
     "deploy:site": "node ../server/scripts/deploy-site.cjs",
-    "deploy:web": "node ../server/scripts/deploy-web-ftp.cjs",
-    "deploy:web:skip-export": "node ../server/scripts/deploy-web-ftp.cjs --skip-export",
-    "deploy:host": "node ../server/scripts/ensure-host-ffmpeg.cjs && node ../server/scripts/deploy-host-ftp.cjs"
+    "deploy:web": "node ../server/scripts/deploy-site.cjs",
+    "deploy:web:skip-export": "node ../server/scripts/deploy-site.cjs --skip-export"
   },
   "expo": {
     "autolinking": {

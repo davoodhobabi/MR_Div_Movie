@@ -75,7 +75,7 @@ export default function TabsLayout() {
             title: strings.tabSettings,
             tabBarIcon: ({ color, focused }) => (
               <Ionicons
-                name={focused ? 'information-circle' : 'information-circle-outline'}
+                name={focused ? 'settings' : 'settings-outline'}
                 size={22}
                 color={color}
               />

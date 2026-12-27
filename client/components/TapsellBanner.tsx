@@ -36,7 +36,7 @@ function TapsellWebBanner({
       accessibilityRole="button"
       onPress={() => clickTapsellWebAd(ad.adId)}
       onLayout={(event) => onHeight(event.nativeEvent.layout.height)}
-      style={[styles.webBar, { position: 'fixed' }]}
+      style={[styles.webBar, { position: 'fixed' as 'absolute' }]}
     >
       {ad.imageUrl ? (
         <Image source={{ uri: ad.imageUrl }} style={styles.webImage} />

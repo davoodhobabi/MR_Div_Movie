@@ -1,3 +1,4 @@
+import type { MysqlConn } from '../db/mysql.type.ts';
 import { catalogDataDir, openCatalogDb } from '../db/catalogDb.ts';
 import { wikiThumbForName } from '../media/profileImage.ts';
 import * as fs from 'node:fs';
@@ -31,7 +32,7 @@ const ACTED_SQL = `
   WHERE JSON_UNQUOTE(JSON_EXTRACT(c.value, '$.name')) = ?
 `;
 
-let writer;
+let writer: MysqlConn | undefined;
 
 async function peopleDb() {
   if (!writer) writer = await openCatalogDb();
@@ -47,15 +48,15 @@ function readTmdbKey() {
     const line =
       raw
         .split(/\r?\n/)
-        .map((part) => part.trim())
-        .find((part) => part && !part.startsWith('#')) || '';
+        .map((part: any) => part.trim())
+        .find((part: any) => part && !part.startsWith('#')) || '';
     return line.replace(/^TMDB_API_KEY=/, '').replace(/^['"]|['"]$/g, '').trim();
   } catch {
     return '';
   }
 }
 
-function clipBiography(text) {
+function clipBiography(text: string) {
   const value = String(text || '').replace(/\s+/g, ' ').trim();
   if (!value) return null;
   if (value.length <= 900) return value;
@@ -64,7 +65,7 @@ function clipBiography(text) {
   return sentence > 240 ? cut.slice(0, sentence + 1) : cut;
 }
 
-function biographyFrom(details) {
+function biographyFrom(details: any) {
   const rows = details?.translations?.translations;
   let fa = '';
   if (Array.isArray(rows)) {
@@ -86,13 +87,13 @@ const WIKI_HEADERS = {
   'User-Agent': 'DMovieCatalog/1.0 (https://movie.mr-div.ir; person biography)',
 };
 
-function namesMatch(left, right) {
-  const norm = (value) => String(value || '').replace(/\u200c/g, '').replace(/\s+/g, '').trim();
+function namesMatch(left: unknown, right: unknown) {
+  const norm = (value: unknown) => String(value || '').replace(/\u200c/g, '').replace(/\s+/g, '').trim();
   const a = norm(left);
   return Boolean(a) && a === norm(right);
 }
 
-async function wikiJson(url) {
+async function wikiJson(url: string) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12_000);
   try {
@@ -106,7 +107,7 @@ async function wikiJson(url) {
   }
 }
 
-async function wikiSummaryByTitle(title) {
+async function wikiSummaryByTitle(title: any) {
   const payload = await wikiJson(
     `https://fa.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(String(title).replace(/ /g, '_'))}`,
   );
@@ -116,8 +117,8 @@ async function wikiSummaryByTitle(title) {
   return clipBiography(extract);
 }
 
-async function persianWikiBiography(name, wikidataId) {
-  if (wikidataId && /^Q\d+$/.test(wikidataId)) {
+async function persianWikiBiography(name: string, wikidataId: unknown) {
+  if (typeof wikidataId === 'string' && /^Q\d+$/.test(wikidataId)) {
     const payload = await wikiJson(
       `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(wikidataId)}&props=sitelinks&sitefilter=fawiki&format=json`,
     );
@@ -131,16 +132,16 @@ async function persianWikiBiography(name, wikidataId) {
     `https://fa.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&utf8=1&format=json&srlimit=5`,
   );
   const hits = search?.query?.search || [];
-  const exact = hits.find((row) => namesMatch(row?.title, name));
+  const exact = hits.find((row: Record<string, unknown>) => namesMatch(row?.title, name));
   if (!exact?.title) return null;
   return wikiSummaryByTitle(exact.title);
 }
 
-async function tmdbJson(url, key) {
+async function tmdbJson(url: string, key: string) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12_000);
   try {
-    const headers = { Accept: 'application/json' };
+    const headers: Record<string, string> = { Accept: 'application/json' };
     const requestUrl = new URL(url);
     if (key.startsWith('ey')) headers.Authorization = `Bearer ${key}`;
     else requestUrl.searchParams.set('api_key', key);
@@ -154,17 +155,17 @@ async function tmdbJson(url, key) {
   }
 }
 
-function pickSearchHit(results, name, profilePath) {
+function pickSearchHit(results: unknown, name: string, profilePath: unknown) {
   const list = Array.isArray(results) ? results : [];
   if (profilePath) {
-    return list.find((row) => row?.profile_path === profilePath) || null;
+    return list.find((row: Record<string, unknown>) => row?.profile_path === profilePath) || null;
   }
   return (
-    list.find((row) => row?.name === name || row?.original_name === name) || null
+    list.find((row: Record<string, unknown>) => row?.name === name || row?.original_name === name) || null
   );
 }
 
-async function fetchBiography(name, profilePath) {
+async function fetchBiography(name: string, profilePath: unknown) {
   const key = readTmdbKey();
   if (!key) {
     const biography = await persianWikiBiography(name, null);
@@ -197,12 +198,12 @@ async function fetchBiography(name, profilePath) {
   };
 }
 
-async function filmography(conn, name) {
+async function filmography(conn: MysqlConn, name: string) {
   const directed = await conn.all(DIRECTED_SQL, name);
   const acted = await conn.all(ACTED_SQL, name);
   const byId = new Map();
-  let profilePath = null;
-  const ensure = (row) => {
+  let profilePath: string | null = null;
+  const ensure = (row: Record<string, unknown>) => {
     let entry = byId.get(row.imdbId);
     if (!entry) {
       entry = {
@@ -218,7 +219,7 @@ async function filmography(conn, name) {
       };
       byId.set(row.imdbId, entry);
     }
-    if (!profilePath && row.profilePath) profilePath = row.profilePath;
+    if (!profilePath && row.profilePath) profilePath = String(row.profilePath);
     return entry;
   };
   for (const row of directed) {
@@ -228,7 +229,7 @@ async function filmography(conn, name) {
     const entry = ensure(row);
     if (row.character) entry.character = String(row.character);
   }
-  const credits = [...byId.values()].sort((a, b) => {
+  const credits = [...byId.values()].sort((a: any, b: any) => {
     const year = (b.year ?? 0) - (a.year ?? 0);
     if (year) return year;
     return String(a.titleFa || a.title).localeCompare(String(b.titleFa || b.title), 'fa');
@@ -236,15 +237,15 @@ async function filmography(conn, name) {
   return { credits, profilePath };
 }
 
-function storedHttps(value) {
+function storedHttps(value: unknown) {
   const url = typeof value === 'string' ? value.trim() : '';
   return /^https:\/\//i.test(url) ? url : null;
 }
 
-async function collectPeople(db) {
+async function collectPeople(db: MysqlConn) {
   const rows = await db.all('SELECT director_json AS directorJson, cast_json AS castJson FROM title_meta');
   const people = new Map();
-  const add = (person) => {
+  const add = (person: any) => {
     if (!person || typeof person !== 'object') return;
     const name = String(person.name || '').trim();
     if (!name) return;
@@ -258,11 +259,11 @@ async function collectPeople(db) {
   };
   for (const row of rows) {
     try {
-      add(row.directorJson ? JSON.parse(row.directorJson) : null);
+      add(row.directorJson ? JSON.parse(String(row.directorJson)) : null);
     } catch {
     }
     try {
-      const cast = row.castJson ? JSON.parse(row.castJson) : [];
+      const cast = row.castJson ? JSON.parse(String(row.castJson)) : [];
       if (Array.isArray(cast)) {
         for (const person of cast) add(person);
       }
@@ -272,11 +273,11 @@ async function collectPeople(db) {
   return people;
 }
 
-async function refreshStoredPeople(db) {
+async function refreshStoredPeople(db: MysqlConn) {
   const people = await collectPeople(db);
   const existing = new Map(
     (await db.all('SELECT name, profile_path, photo_url, biography, fetched_at, tmdb_id FROM people'))
-      .map((row) => [row.name, row]),
+      .map((row: Record<string, unknown>) => [row.name, row]),
   );
   const save = await db.prepare(`
     INSERT INTO people (name, tmdb_id, profile_path, biography, fetched_at, photo_url)
@@ -295,7 +296,7 @@ async function refreshStoredPeople(db) {
     index += 1;
     const stored = existing.get(name);
     const photoMissing = !storedHttps(stored?.photo_url);
-    const storedPersian = stored?.biography && PERSIAN_RE.test(stored.biography);
+    const storedPersian = stored?.biography && PERSIAN_RE.test(String(stored.biography));
     const bioFresh =
       stored?.fetched_at &&
       Date.now() - Number(stored.fetched_at) < BIO_STALE_MS &&
@@ -344,7 +345,7 @@ async function refreshStoredPeople(db) {
   return { photos, bios };
 }
 
-async function loadPerson(conn, name) {
+async function loadPerson(conn: MysqlConn, name: string) {
   const clean = String(name || '').trim().slice(0, 200);
   if (!clean) return null;
   const { credits } = await filmography(conn, clean);
@@ -357,7 +358,7 @@ async function loadPerson(conn, name) {
     stored = null;
   }
   const biography =
-    stored?.biography && PERSIAN_RE.test(stored.biography) ? stored.biography : null;
+    stored?.biography && PERSIAN_RE.test(String(stored.biography)) ? stored.biography : null;
 
   return {
     name: clean,

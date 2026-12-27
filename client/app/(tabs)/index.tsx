@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFloatingTabBarPadding } from '../../lib/tabBarInset';
 import { BrandLogo } from '../../components/BrandLogo';
 import { Glass } from '../../components/Glass';
+import { NotificationBell } from '../../components/NotificationBell';
 import { FreshCarousel } from '../../components/FreshCarousel';
 import { HomeCarousel } from '../../components/HomeCarousel';
 import { HomeTitleCard } from '../../components/HomeTitleCard';
@@ -216,14 +217,36 @@ export default function HomeScreen() {
                 { paddingHorizontal: gutter },
               ]}
             >
-              <View style={[styles.brand, isTablet && styles.brandWide]}>
-                <BrandLogo size="sm" />
-                <Text style={styles.headline}>{strings.homeHeadline}</Text>
-              </View>
-              <Glass style={styles.statusPill}>
-                <Ionicons name="sparkles" size={14} color={colors.gold} />
-                <Text style={styles.tagline}>{tagline}</Text>
-              </Glass>
+              {isTablet ? (
+                <>
+                  <View style={[styles.brand, styles.brandWide]}>
+                    <BrandLogo size="sm" />
+                    <Text style={styles.headline}>{strings.homeHeadline}</Text>
+                  </View>
+                  <View style={styles.topActions}>
+                    <Glass style={styles.statusPill}>
+                      <Ionicons name="sparkles" size={14} color={colors.gold} />
+                      <Text style={styles.tagline}>{tagline}</Text>
+                    </Glass>
+                    <NotificationBell />
+                  </View>
+                </>
+              ) : (
+                <>
+                  <View style={styles.topRow}>
+                    <View style={styles.topSide} />
+                    <View style={styles.brand}>
+                      <BrandLogo size="sm" />
+                      <Text style={styles.headline}>{strings.homeHeadline}</Text>
+                    </View>
+                    <NotificationBell />
+                  </View>
+                  <Glass style={styles.statusPill}>
+                    <Ionicons name="sparkles" size={14} color={colors.gold} />
+                    <Text style={styles.tagline}>{tagline}</Text>
+                  </Glass>
+                </>
+              )}
             </View>
           </View>
 
@@ -350,6 +373,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+  },
+  topRow: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  topSide: {
+    width: 42,
+    height: 42,
+  },
+  topActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
   },
   brand: {
     alignItems: 'center',

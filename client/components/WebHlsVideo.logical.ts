@@ -2,6 +2,7 @@ import type { VideoPlayer } from 'expo-video';
 import { attachWebHls } from '../lib/player/attachWebHls';
 import type { AttachWebHlsHooks } from '../lib/player/attachWebHls.type';
 import { silenceWebSubtitles } from '../lib/player/webSubtitleTracks';
+import type { WebVideoPlayer } from './WebHlsVideo.type';
 
 export function domVideoStyle(contentFit: 'contain' | 'cover' | 'fill') {
   return {
@@ -24,7 +25,8 @@ export function bindWebHlsStream(
   hooks: AttachWebHlsHooks,
 ): () => void {
   silenceWebSubtitles(video);
-  player.mountVideoView(video);
+  const webPlayer = player as WebVideoPlayer;
+  webPlayer.mountVideoView(video);
   let stopHls = () => {};
   let cancelled = false;
   void attachWebHls(video, streamUrl, seekAt, {
@@ -41,6 +43,6 @@ export function bindWebHlsStream(
   return () => {
     cancelled = true;
     stopHls();
-    player.unmountVideoView(video);
+    webPlayer.unmountVideoView(video);
   };
 }

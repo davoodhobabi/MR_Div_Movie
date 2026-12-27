@@ -22,13 +22,13 @@ function secret() {
   return created;
 }
 
-function sign(payload) {
+function sign(payload: Record<string, unknown>) {
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const mac = crypto.createHmac('sha256', secret()).update(body).digest('base64url');
   return `${body}.${mac}`;
 }
 
-function verify(token, typ) {
+function verify(token: string, typ: any) {
   if (typeof token !== 'string') return null;
   const dot = token.indexOf('.');
   if (dot <= 0) return null;
@@ -39,7 +39,7 @@ function verify(token, typ) {
   const left = Buffer.from(mac);
   const right = Buffer.from(expected);
   if (left.length !== right.length || !crypto.timingSafeEqual(left, right)) return null;
-  let payload;
+  let payload: any;
   try {
     payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
   } catch {
@@ -50,17 +50,17 @@ function verify(token, typ) {
   return payload;
 }
 
-function signAccess(userId) {
+function signAccess(userId: string) {
   const exp = Math.floor(Date.now() / 1000) + ACCESS_TTL_SEC;
   return { token: sign({ typ: 'access', sub: userId, exp }), exp };
 }
 
-function signMedia(userId) {
+function signMedia(userId: string) {
   const exp = Math.floor(Date.now() / 1000) + MEDIA_TTL_SEC;
   return { token: sign({ typ: 'media', sub: userId, exp }), exp };
 }
 
-function issueTokens(userId, refreshToken) {
+function issueTokens(userId: string, refreshToken: string) {
   const access = signAccess(userId);
   const media = signMedia(userId);
   return {

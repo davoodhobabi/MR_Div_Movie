@@ -99,7 +99,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   backdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   fill: {
     flex: 1,

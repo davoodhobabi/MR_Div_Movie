@@ -2,28 +2,29 @@ const CATALOG_EDITIONS = ['SoftSub', 'Dubbed', 'NoSub'];
 const YEAR_PATH = /\/(?:movies|series|serial)\/((?:19|20)\d{2})\//i;
 const YEAR_DOT = /\.((?:19|20)\d{2})\./;
 
-function isEdition(value) {
-  return CATALOG_EDITIONS.includes(value);
+function isEdition(value: unknown) {
+  return CATALOG_EDITIONS.includes(String(value));
 }
 
-function formatQuality(raw) {
+function formatQuality(raw: unknown) {
   return String(raw).replace(/\./g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-function formatAvgSize(bytes) {
-  if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return '';
-  const gb = bytes / (1024 * 1024 * 1024);
+function formatAvgSize(bytes: unknown) {
+  const size = Number(bytes);
+  if (bytes == null || !Number.isFinite(size) || size <= 0) return '';
+  const gb = size / (1024 * 1024 * 1024);
   if (gb >= 1) {
     return `هر اپیزود حدودا ${gb.toLocaleString('fa-IR', {
       maximumFractionDigits: 2,
       minimumFractionDigits: 2,
     })} گیگابایت`;
   }
-  const mb = bytes / (1024 * 1024);
+  const mb = size / (1024 * 1024);
   return `هر اپیزود حدودا ${Math.round(mb).toLocaleString('fa-IR')} مگابایت`;
 }
 
-function formatMovieSize(raw) {
+function formatMovieSize(raw: unknown) {
   if (!raw || typeof raw !== 'string') return '';
   const trimmed = raw.trim();
   if (!trimmed) return '';
@@ -51,7 +52,7 @@ function formatMovieSize(raw) {
   })} ${unitFa}`;
 }
 
-function resolveUrl(raw, baseUrl) {
+function resolveUrl(raw: unknown, baseUrl: string) {
   const trimmed = String(raw ?? '').trim();
   if (!trimmed) return '';
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
@@ -62,7 +63,7 @@ function resolveUrl(raw, baseUrl) {
   }
 }
 
-function mapMovieSources(sourcesMap, baseUrl) {
+function mapMovieSources(sourcesMap: Record<string, unknown>, baseUrl: string) {
   const out = [];
   for (const group of Object.values(sourcesMap)) {
     if (!Array.isArray(group)) continue;
@@ -85,7 +86,7 @@ function mapMovieSources(sourcesMap, baseUrl) {
   return out;
 }
 
-function mapSeriesSeasons(sourcesMap, baseUrl) {
+function mapSeriesSeasons(sourcesMap: Record<string, unknown>, baseUrl: string) {
   const bySeason = new Map();
   for (const seasonMap of Object.values(sourcesMap)) {
     if (!seasonMap || typeof seasonMap !== 'object' || Array.isArray(seasonMap)) {
@@ -122,17 +123,17 @@ function mapSeriesSeasons(sourcesMap, baseUrl) {
     }
   }
   return [...bySeason.entries()]
-    .sort((a, b) => a[0] - b[0])
+    .sort((a: any, b: any) => a[0] - b[0])
     .map(([season, options]) => ({
       season,
-      options: options.sort((a, b) => {
+      options: options.sort((a: any, b: any) => {
         if (a.edition !== b.edition) return a.edition.localeCompare(b.edition);
         return a.quality.localeCompare(b.quality);
       }),
     }));
 }
 
-function yearFromText(text) {
+function yearFromText(text: string) {
   const pathMatch = String(text ?? '').match(YEAR_PATH);
   if (pathMatch) {
     const year = Number(pathMatch[1]);
@@ -146,7 +147,7 @@ function yearFromText(text) {
   return undefined;
 }
 
-function yearFromItem(item) {
+function yearFromItem(item: any) {
   if (typeof item.year === 'number' && Number.isFinite(item.year)) {
     return item.year;
   }
@@ -163,7 +164,7 @@ function yearFromItem(item) {
   return undefined;
 }
 
-function buildSearchKey(item) {
+function buildSearchKey(item: Record<string, unknown>) {
   return [
     item.title,
     item.titleFa ?? '',
@@ -175,7 +176,7 @@ function buildSearchKey(item) {
     .toLowerCase();
 }
 
-function mapRow(row, index, baseUrl) {
+function mapRow(row: unknown, index: number, baseUrl: string) {
   if (!Array.isArray(row) || row.length < 8) return null;
   const imdbId = String(row[0] ?? '').trim();
   const type = String(row[1] ?? '').trim().toLowerCase();
@@ -225,7 +226,7 @@ function mapRow(row, index, baseUrl) {
   };
 }
 
-function evalArchiveData(source) {
+function evalArchiveData(source: string) {
   try {
     return new Function(`${source}; return data;`)();
   } catch {
@@ -253,7 +254,7 @@ function evalArchiveData(source) {
   }
 }
 
-function parseArchiveJs(source, baseUrl) {
+function parseArchiveJs(source: string, baseUrl: string) {
   if (!source || source.length < 100) throw new Error('EMPTY_HTML');
   const looksBlocked =
     /آی\s*پی\s*داخلی|Service Unavailable|vpn|پروکسی/i.test(source) &&
@@ -273,6 +274,7 @@ function parseArchiveJs(source, baseUrl) {
     const next = {
       ...item,
       year: year ?? undefined,
+      searchKey: '',
     };
     next.searchKey = buildSearchKey(next);
     items.push(next);

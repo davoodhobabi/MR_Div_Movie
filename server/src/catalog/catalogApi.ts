@@ -1,3 +1,5 @@
+import type { CompatRequest, CompatResponse } from '../http/http.type.ts';
+import type { MysqlConn } from '../db/mysql.type.ts';
 import { getState, openCatalogDb } from '../db/catalogDb.ts';
 import { loadPerson } from './personApi.ts';
 import { pickDisplayOverview } from './persianEnrich.ts';
@@ -35,29 +37,29 @@ const GENRE_FA = {
   'War & Politics': 'جنگ و سیاست',
 };
 
-function persianGenre(name) {
-  return GENRE_FA[name] || name;
+function persianGenre(name: string) {
+  return (GENRE_FA as Record<string, string>)[name] || name;
 }
 
-let db;
-let indexCache = null;
+let db: MysqlConn | undefined;
+let indexCache: unknown = null;
 
 async function database() {
   if (db) return db;
   try {
     const migrated = await openCatalogDb();
     migrated.close();
-  } catch (err) {
+  } catch (err: any) {
     console.error(
       '[catalog] schema',
       err instanceof Error ? err.message : String(err),
     );
   }
-  db = await openCatalogDb({ readOnly: true });
+  db = await openCatalogDb();
   return db;
 }
 
-function sendJson(res, status, body, cacheControl = 'no-store') {
+function sendJson(res: CompatResponse, status: number, body: unknown, cacheControl: string = 'no-store') {
   const payload = JSON.stringify(body);
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -65,49 +67,64 @@ function sendJson(res, status, body, cacheControl = 'no-store') {
   res.end(payload);
 }
 
-function etagMatches(header, etag) {
+function etagMatches(header: unknown, etag: string) {
   if (!header || !etag) return false;
   return String(header)
     .split(',')
-    .some((part) => {
+    .some((part: any) => {
       const value = part.trim();
       return value === etag || value === `W/${etag}`;
     });
 }
 
-function sendBody(req, res, body, { etag, cacheControl, gzip }) {
+function sendBody(
+  req: CompatRequest,
+  res: CompatResponse,
+  body: unknown,
+  { etag, cacheControl, gzip }: { etag: string; cacheControl: string; gzip?: Buffer },
+) {
   const gzipOk = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
-  const encoded = gzipOk ? gzip || zlib.gzipSync(body) : body;
+  const encoded = gzipOk ? gzip || zlib.gzipSync(String(body)) : body;
+  const encodedLength =
+    typeof encoded === 'string' || encoded instanceof Uint8Array || Buffer.isBuffer(encoded)
+      ? encoded.length
+      : String(encoded ?? '').length;
   res.statusCode = 200;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', cacheControl);
   res.setHeader('ETag', etag);
-  res.setHeader('Content-Length', String(encoded.length));
+  res.setHeader('Content-Length', String(encodedLength));
   if (gzipOk) res.setHeader('Content-Encoding', 'gzip');
   if (req.method === 'HEAD') {
     res.end();
     return;
   }
-  res.end(encoded);
+  res.end(
+    typeof encoded === 'string' || encoded instanceof Uint8Array || Buffer.isBuffer(encoded)
+      ? encoded
+      : String(encoded ?? ''),
+  );
 }
 
-function storedHttps(value) {
+function storedHttps(value: unknown) {
   const url = typeof value === 'string' ? value.trim() : '';
   return /^https:\/\//i.test(url) ? url : null;
 }
 
-function mapCredit(raw, photos) {
-  if (!raw || typeof raw !== 'object' || !raw.name) return null;
-  const name = String(raw.name);
+function mapCredit(raw: unknown, photos: Map<string, string>) {
+  if (!raw || typeof raw !== 'object') return null;
+  const fields = raw as Record<string, unknown>;
+  if (!fields.name) return null;
+  const name = String(fields.name);
   return {
     name,
-    character: raw.character ? String(raw.character) : null,
+    character: fields.character ? String(fields.character) : null,
     profileUrl: photos?.get(name) || null,
   };
 }
 
-async function photosForNames(conn, names) {
-  const unique = [...new Set(names.filter((name) => typeof name === 'string' && name))];
+async function photosForNames(conn: MysqlConn, names: string[]) {
+  const unique = [...new Set(names.filter((name: string) => typeof name === 'string' && name))];
   const photos = new Map();
   if (!unique.length) return photos;
   const placeholders = unique.map(() => '?').join(', ');
@@ -119,31 +136,31 @@ async function photosForNames(conn, names) {
   }
   for (const row of rows) {
     const url = storedHttps(row.photo_url);
-    if (url) photos.set(row.name, url);
+    if (url) photos.set(String(row.name), url);
   }
   return photos;
 }
 
 const ANIME_GENRE = 'انیمه';
 
-function isAnime(genresJson, language) {
+function isAnime(genresJson: unknown, language: string) {
   if (language !== 'ja') return false;
   let genres = [];
   try {
-    genres = JSON.parse(genresJson || '[]');
+    genres = JSON.parse(String(genresJson || '[]'));
   } catch {
     genres = [];
   }
   return (
     Array.isArray(genres) &&
-    genres.some((name) => String(name).toLowerCase() === 'animation')
+    genres.some((name: string) => String(name).toLowerCase() === 'animation')
   );
 }
 
-function catalogGenres(genresJson, language) {
-  const names = [];
+function catalogGenres(genresJson: unknown, language: string) {
+  const names: string[] = [];
   try {
-    const parsed = JSON.parse(genresJson || '[]');
+    const parsed = JSON.parse(String(genresJson || '[]'));
     if (Array.isArray(parsed)) {
       for (const name of parsed) {
         if (typeof name !== 'string') continue;
@@ -158,8 +175,8 @@ function catalogGenres(genresJson, language) {
   return names;
 }
 
-function indexRow(row) {
-  const genres = catalogGenres(row.genres_json, row.original_language);
+function indexRow(row: Record<string, unknown>) {
+  const genres = catalogGenres(row.genres_json, String(row.original_language || ''));
   const runtime = Number(row.runtime);
   return {
     index: row.sort_index,
@@ -192,9 +209,9 @@ const VOTES_SQL = `CASE
   ELSE i.imdb_votes
 END`;
 
-let genreCache = null;
+let genreCache: unknown = null;
 
-function listParam(params, key) {
+function listParam(params: any, key: string) {
   const values = [];
   for (const value of params.getAll(key)) {
     for (const part of String(value).split(',')) {
@@ -205,16 +222,16 @@ function listParam(params, key) {
   return values;
 }
 
-function clampPageLimit(value) {
+function clampPageLimit(value: unknown) {
   if (value == null || value === '') return PAGE_LIMIT;
   const limit = Number(value);
   if (!Number.isFinite(limit)) return PAGE_LIMIT;
   return Math.max(1, Math.min(PAGE_LIMIT, Math.floor(limit)));
 }
 
-async function listSelect(conn) {
+async function listSelect(conn: MysqlConn) {
   const metaNames = new Set(
-    (await conn.all('PRAGMA table_info(title_meta)')).map((column) => String(column.name).toLowerCase()),
+    (await conn.all('PRAGMA table_info(title_meta)')).map((column: any) => String(column.name).toLowerCase()),
   );
   return {
     genresSql: metaNames.has('genres_json') ? 'm.genres_json' : 'NULL AS genres_json',
@@ -233,7 +250,7 @@ const GENRE_ROWS = `JSON_TABLE(
   '$[*]' COLUMNS (value VARCHAR(191) PATH '$')
 ) g`;
 
-function genreMatchSql(label, params, columns) {
+function genreMatchSql(label: string, params: any, columns: any) {
   if (label === ANIME_GENRE && columns.hasLanguage && columns.hasGenres) {
     return `(m.original_language = 'ja' AND EXISTS (
       SELECT 1 FROM ${GENRE_ROWS}
@@ -253,11 +270,11 @@ function genreMatchSql(label, params, columns) {
   )`;
 }
 
-async function loadPage(conn, params) {
+async function loadPage(conn: MysqlConn, params: any) {
   const columns = await listSelect(conn);
   const where = [];
   const whereParams = [];
-  const ids = listParam(params, 'ids').filter((id) => IMDB_RE.test(id)).slice(0, 500);
+  const ids = listParam(params, 'ids').filter((id: string) => IMDB_RE.test(id)).slice(0, 500);
   const askedIds = params.has('ids');
   if (askedIds && ids.length === 0) return { total: 0, items: [] };
   if (ids.length > 0) {
@@ -303,7 +320,7 @@ async function loadPage(conn, params) {
   const orderParams = [];
   if (ids.length > 0) {
     order = `CASE i.imdb_id ${ids
-      .map((_, index) => `WHEN ? THEN ${index}`)
+      .map((_: any, index: number) => `WHEN ? THEN ${index}`)
       .join(' ')} ELSE ${ids.length} END`;
     orderParams.push(...ids);
   } else if (params.get('sort') === 'rating') {
@@ -325,13 +342,15 @@ async function loadPage(conn, params) {
   return { total, items: rows.map(indexRow) };
 }
 
-async function loadGenreNames(conn, type) {
+async function loadGenreNames(conn: MysqlConn, type: string) {
   const revision = await getState(conn, 'revision') || '0';
   const key = type === 'series' || type === 'movie' ? type : 'all';
-  if (!genreCache || genreCache.revision !== revision) {
+  const cache = (genreCache && typeof genreCache === 'object' ? genreCache : { revision }) as Record<string, unknown>;
+  if (!genreCache || cache.revision !== revision) {
     genreCache = { revision };
   }
-  if (genreCache[key]) return genreCache[key];
+  const current = (genreCache && typeof genreCache === 'object' ? genreCache : { revision }) as Record<string, unknown>;
+  if (current[key]) return current[key];
   const columns = await listSelect(conn);
   const where =
     key === 'series'
@@ -345,23 +364,25 @@ async function loadGenreNames(conn, type) {
        ${where}`);
   const counts = new Map();
   for (const row of rows) {
-    for (const name of catalogGenres(row.genres_json, row.original_language)) {
+    for (const name of catalogGenres(row.genres_json, String(row.original_language || ''))) {
       counts.set(name, (counts.get(name) || 0) + 1);
     }
   }
   const names = [...counts.entries()]
-    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0], 'fa'))
+    .sort((left: [string, number], right: [string, number]) => right[1] - left[1] || left[0].localeCompare(right[0], 'fa'))
     .map(([name]) => name);
-  genreCache[key] = names;
+  (genreCache as Record<string, unknown>)[key] = names;
   return names;
 }
 
-async function loadIndex(conn) {
+async function loadIndex(conn: MysqlConn) {
   const revision = await getState(conn, 'revision') || '0';
   const etag = `"${revision}:g1"`;
-  if (indexCache && indexCache.revision === revision) return indexCache;
+  if (indexCache && typeof indexCache === 'object' && (indexCache as { revision?: unknown }).revision === revision) {
+    return indexCache;
+  }
   const metaNames = new Set(
-    (await conn.all('PRAGMA table_info(title_meta)')).map((column) => String(column.name).toLowerCase()),
+    (await conn.all('PRAGMA table_info(title_meta)')).map((column: any) => String(column.name).toLowerCase()),
   );
   const genresSql = metaNames.has('genres_json') ? 'm.genres_json' : 'NULL AS genres_json';
   const languageSql = metaNames.has('original_language')
@@ -380,9 +401,9 @@ async function loadIndex(conn) {
   return indexCache;
 }
 
-function readSources(raw) {
+function readSources(raw: unknown) {
   try {
-    const parsed = JSON.parse(raw || '{}');
+    const parsed = JSON.parse(String(raw || '{}'));
     return {
       urls: Array.isArray(parsed.urls) ? parsed.urls : [],
       seasons: Array.isArray(parsed.seasons) ? parsed.seasons : undefined,
@@ -392,13 +413,13 @@ function readSources(raw) {
   }
 }
 
-function isoDay(offset) {
+function isoDay(offset: any) {
   const date = new Date();
   date.setUTCDate(date.getUTCDate() + offset);
   return date.toISOString().slice(0, 10);
 }
 
-function clipOverview(text) {
+function clipOverview(text: unknown) {
   const value = String(text || '').replace(/\s+/g, ' ').trim();
   if (!value) return null;
   if (value.length <= 180) return value;
@@ -407,17 +428,17 @@ function clipOverview(text) {
   return sentence > 80 ? cut.slice(0, sentence + 1) : `${cut.trim()}…`;
 }
 
-function archiveSeasonMax(raw) {
+function archiveSeasonMax(raw: unknown) {
   try {
-    const seasons = JSON.parse(raw || '{}').seasons;
+    const seasons = JSON.parse(String(raw || '{}')).seasons;
     if (!Array.isArray(seasons)) return 0;
-    return seasons.reduce((max, season) => Math.max(max, Number(season.season) || 0), 0);
+    return seasons.reduce((max: any, season: any) => Math.max(max, Number(season.season) || 0), 0);
   } catch {
     return 0;
   }
 }
 
-async function loadFresh(conn) {
+async function loadFresh(conn: MysqlConn) {
   const freshYear = new Date().getFullYear();
   const since = isoDay(-120);
   const rows = await conn.all(`SELECT i.imdb_id, i.title, i.title_fa, i.year, i.type, i.imdb_rating,
@@ -430,12 +451,12 @@ async function loadFresh(conn) {
        ORDER BY CASE WHEN i.fresh_at >= ? THEN i.fresh_at ELSE '' END DESC,
                 i.imdb_rating DESC
        LIMIT 16`, freshYear, since, since);
-  return rows.map((row) => {
-    let genres = [];
+  return rows.map((row: Record<string, unknown>) => {
+    let genres: string[] = [];
     try {
-      const parsed = JSON.parse(row.genres_json || '[]');
+      const parsed = JSON.parse(String(row.genres_json || '[]'));
       if (Array.isArray(parsed)) {
-        genres = parsed.filter((name) => typeof name === 'string').slice(0, 3);
+        genres = parsed.filter((name: string) => typeof name === 'string').slice(0, 3);
       }
     } catch {
       genres = [];
@@ -466,10 +487,10 @@ async function loadFresh(conn) {
   });
 }
 
-async function withEpisodes(conn, seasons) {
+async function withEpisodes(conn: MysqlConn, seasons: unknown) {
   if (!Array.isArray(seasons) || seasons.length === 0) return seasons;
-  const urls = [];
-  for (const season of seasons) {
+  const urls: string[] = [];
+  for (const season of seasons as any[]) {
     for (const option of season.options || []) {
       if (option && typeof option.folderUrl === 'string' && option.folderUrl) {
         urls.push(option.folderUrl.endsWith('/') ? option.folderUrl : `${option.folderUrl}/`);
@@ -489,15 +510,15 @@ async function withEpisodes(conn, seasons) {
   const byUrl = new Map();
   for (const row of rows) {
     try {
-      const parsed = JSON.parse(row.episodes_json || '[]');
+      const parsed = JSON.parse(String(row.episodes_json || '[]'));
       if (Array.isArray(parsed) && parsed.length) byUrl.set(row.folder_url, parsed);
     } catch {
     }
   }
   if (!byUrl.size) return seasons;
-  return seasons.map((season) => ({
+  return seasons.map((season: any) => ({
     ...season,
-    options: (season.options || []).map((option) => {
+    options: (season.options || []).map((option: any) => {
       const key =
         option && typeof option.folderUrl === 'string'
           ? option.folderUrl.endsWith('/')
@@ -510,26 +531,26 @@ async function withEpisodes(conn, seasons) {
   }));
 }
 
-async function loadTitle(conn, imdbId) {
+async function loadTitle(conn: MysqlConn, imdbId: string) {
   const row = await conn.get('SELECT * FROM items WHERE imdb_id = ?', imdbId);
   if (!row) return null;
   const meta = await conn.get('SELECT * FROM title_meta WHERE imdb_id = ?', imdbId);
-  const sources = readSources(row.sources_json);
-  let genres = [];
-  let cast = [];
+  const sources = readSources(String(row.sources_json || ''));
+  let genres: string[] = [];
+  let cast: unknown[] = [];
   let director = null;
   if (meta) {
-    genres = catalogGenres(meta.genres_json, meta.original_language);
+    genres = catalogGenres(meta.genres_json, String(meta.original_language || ''));
     let rawCast = [];
     let rawDirector = null;
     try {
-      const parsed = JSON.parse(meta.cast_json || '[]');
+      const parsed = JSON.parse(String(meta.cast_json || '[]'));
       if (Array.isArray(parsed)) rawCast = parsed;
     } catch {
       rawCast = [];
     }
     try {
-      rawDirector = meta.director_json ? JSON.parse(meta.director_json) : null;
+      rawDirector = meta.director_json ? JSON.parse(String(meta.director_json)) : null;
     } catch {
       rawDirector = null;
     }
@@ -539,7 +560,7 @@ async function loadTitle(conn, imdbId) {
       if (person && person.name) names.push(String(person.name));
     }
     const photos = await photosForNames(conn, names);
-    cast = rawCast.map((person) => mapCredit(person, photos)).filter(Boolean);
+    cast = rawCast.map((person: any) => mapCredit(person, photos)).filter(Boolean);
     director = mapCredit(rawDirector, photos);
   }
   const overview = pickDisplayOverview(meta);
@@ -572,7 +593,7 @@ async function loadTitle(conn, imdbId) {
   };
 }
 
-async function handleCatalog(req, res, parsed) {
+async function handleCatalog(req: CompatRequest, res: CompatResponse, parsed: URL) {
   const pathname = parsed.pathname || '';
   if (!pathname.startsWith('/api/catalog')) return false;
   if (req.method === 'OPTIONS') {
@@ -585,10 +606,10 @@ async function handleCatalog(req, res, parsed) {
     return true;
   }
 
-  let conn;
+  let conn: any;
   try {
     conn = await database();
-  } catch (err) {
+  } catch (err: any) {
     sendJson(res, 503, {
       error: 'CATALOG_UNAVAILABLE',
       detail: err instanceof Error ? err.message : String(err),
@@ -630,7 +651,11 @@ async function handleCatalog(req, res, parsed) {
     }
 
     if (pathname === '/api/catalog/index') {
-      const payload = await loadIndex(conn);
+      const payload = (await loadIndex(conn)) as {
+        etag: string;
+        json: Buffer;
+        gzip: Buffer;
+      };
       if (etagMatches(req.headers['if-none-match'], payload.etag)) {
         res.statusCode = 304;
         res.setHeader('ETag', payload.etag);
@@ -645,7 +670,7 @@ async function handleCatalog(req, res, parsed) {
       });
       return true;
     }
-  } catch (err) {
+  } catch (err: any) {
     sendJson(res, 503, {
       error: 'CATALOG_QUERY',
       detail: err instanceof Error ? err.message : String(err),
@@ -660,12 +685,12 @@ async function handleCatalog(req, res, parsed) {
       return true;
     }
     return await loadPerson(conn, name).then(
-      (person) => {
+      (person: any) => {
         if (!person) sendJson(res, 404, { error: 'NOT_FOUND' });
         else sendJson(res, 200, person);
         return true;
       },
-      (err) => {
+      (err: unknown) => {
         if (!res.headersSent) {
           sendJson(res, 500, {
             error: 'PERSON',
@@ -691,7 +716,7 @@ async function handleCatalog(req, res, parsed) {
         return true;
       }
       sendJson(res, 200, title);
-    } catch (err) {
+    } catch (err: any) {
       sendJson(res, 503, {
         error: 'CATALOG_QUERY',
         detail: err instanceof Error ? err.message : String(err),

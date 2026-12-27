@@ -67,7 +67,7 @@ function cmdUpdate(cfg, extraArgs) {
   const flags = extraArgs.length ? ` ${extraArgs.map(shellQuote).join(' ')}` : '';
   const remote = [
     `cd ${shellQuote(cfg.appDir)}`,
-    `${cfg.node} update-catalog.cjs${flags}`,
+    `./vendor/bun src/jobs/updateCatalog.ts${flags}`,
   ].join(' && ');
   console.log(`==> SSH update-catalog on ${cfg.host}`);
   runSsh(cfg, remote);
@@ -75,7 +75,7 @@ function cmdUpdate(cfg, extraArgs) {
 }
 
 function cmdRestart(cfg) {
-  console.log(`==> SSH restart Node (restart.txt)`);
+  console.log(`==> SSH restart app (restart.txt)`);
   runSsh(
     cfg,
     `cd ${shellQuote(cfg.appDir)} && date -u +%Y-%m-%dT%H:%M:%SZ > tmp/restart.txt`,
@@ -85,7 +85,7 @@ function cmdRestart(cfg) {
 function cmdNpmInstall(cfg) {
   const remote = [
     `cd ${shellQuote(cfg.appDir)}`,
-    'npm install --omit=dev',
+    'chmod 755 vendor/bun vendor/ffmpeg || true',
     'date -u +%Y-%m-%dT%H:%M:%SZ > tmp/restart.txt',
   ].join(' && ');
   console.log(`==> SSH npm install --omit=dev on ${cfg.host}`);

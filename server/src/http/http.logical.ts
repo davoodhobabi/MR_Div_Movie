@@ -3,7 +3,7 @@ import type { CompatHeaders, CompatRequest, CompatResponse, JsonBody } from './h
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Accept, Authorization, Content-Type, Range, If-None-Match',
+  'Access-Control-Allow-Headers': 'Accept, Authorization, Content-Type, Range, If-None-Match, X-Support-Admin',
   'Access-Control-Expose-Headers': 'ETag',
 };
 

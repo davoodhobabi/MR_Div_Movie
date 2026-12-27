@@ -8,6 +8,6 @@ export const webHlsVideoStyles = StyleSheet.create({
     overflow: 'hidden',
   },
   video: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
 });

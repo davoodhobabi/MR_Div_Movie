@@ -1,3 +1,4 @@
+import type { CompatRequest, CompatResponse } from '../http/http.type.ts';
 import { runCaptured, runSync } from '../proc/proc.logical.ts';
 import { allowedCatalogMediaUrl } from './catalogMediaHosts.ts';
 import { USER_AGENT, refererFor, ffmpegHttpsInput } from './catalogFetch.ts';
@@ -8,21 +9,21 @@ import * as path from 'node:path';
 
 const STREAM_PATH = '/api/media-stream';
 
-function sendJson(res, status, body) {
+function sendJson(res: CompatResponse, status: number, body: unknown) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(body));
 }
 
-function requestUrl(req) {
+function requestUrl(req: CompatRequest) {
   const raw = req.url || '/';
   if (/^https?:\/\//i.test(raw)) return new URL(raw);
   const host = req.headers.host || 'localhost';
   return new URL(raw, `http://${host}`);
 }
 
-function allowedTarget(raw) {
+function allowedTarget(raw: unknown) {
   return allowedCatalogMediaUrl(raw);
 }
 
@@ -30,11 +31,7 @@ function vendorFfmpegPath() {
   return path.join(import.meta.dir, '..', '..', 'vendor', 'ffmpeg');
 }
 
-function hostVendorFfmpegPath() {
-  return path.join(import.meta.dir, '..', '..', 'host', 'vendor', 'ffmpeg');
-}
-
-function tryRun(candidate) {
+function tryRun(candidate: string) {
   try {
     if (candidate.includes(path.sep)) {
       if (!fs.existsSync(candidate)) return false;
@@ -51,7 +48,7 @@ function tryRun(candidate) {
 }
 
 
-function materializeRunnable(candidate) {
+function materializeRunnable(candidate: string) {
   if (!candidate.includes(path.sep) || !fs.existsSync(candidate)) return null;
   const dest = path.join(os.tmpdir(), 'dmovie-ffmpeg');
   try {
@@ -66,7 +63,7 @@ function materializeRunnable(candidate) {
 function findFfmpeg() {
   const files = [];
   if (process.env.FFMPEG_PATH) files.push(process.env.FFMPEG_PATH);
-  files.push(hostVendorFfmpegPath(), vendorFfmpegPath());
+  files.push(vendorFfmpegPath());
   for (const candidate of files) {
     if (tryRun(candidate)) return candidate;
     const copied = materializeRunnable(candidate);
@@ -83,7 +80,7 @@ function findFfmpeg() {
   return null;
 }
 
-let cachedFfmpeg = undefined;
+let cachedFfmpeg: string | null | undefined = undefined;
 
 function getFfmpegPath() {
   if (cachedFfmpeg !== undefined) return cachedFfmpeg;
@@ -101,7 +98,7 @@ function ffmpegAvailable() {
   return Boolean(getFfmpegPath());
 }
 
-function parseStreams(stderr) {
+function parseStreams(stderr: string) {
   const text = String(stderr || '');
   const lines = text.split('\n');
   const video = [];
@@ -146,11 +143,11 @@ function parseStreams(stderr) {
   };
 }
 
-async function probeStreamsWithFallback(ffmpeg, target) {
+async function probeStreamsWithFallback(ffmpeg: string, target: string) {
   return probeStreams(ffmpeg, target);
 }
 
-async function probeStreams(ffmpeg, target) {
+async function probeStreams(ffmpeg: string, target: string) {
   const isRemote = /^https?:\/\//i.test(String(target || ''));
   let inputUrl = target;
   let headerBlock = `User-Agent: ${USER_AGENT}\r\nReferer: ${refererFor(target)}\r\n`;
@@ -196,7 +193,7 @@ async function probeStreams(ffmpeg, target) {
   }
 }
 
-function remuxArgs(target, streams) {
+function remuxArgs(target: string, streams: any) {
   const video = streams.video;
   const audio = streams.audio;
   const args = [
@@ -236,7 +233,7 @@ function remuxArgs(target, streams) {
   return args;
 }
 
-async function handleMediaStream(req, res, options = {}) {
+async function handleMediaStream(req: CompatRequest, res: CompatResponse, options: Record<string, unknown> = {}) {
   const parsed = requestUrl(req);
   if (!options.force && parsed.pathname !== STREAM_PATH) return false;
 

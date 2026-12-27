@@ -1,3 +1,4 @@
+import type { MysqlConn } from '../db/mysql.type.ts';
 import { loadEnv } from '../env.logical.ts';
 import { catalogDataDir, openCatalogDb } from '../db/catalogDb.ts';
 import * as fs from 'node:fs';
@@ -7,12 +8,12 @@ const PERSIAN_RE = /[\u0600-\u06FF]/;
 const RATE_MAX = 4;
 const RATE_WINDOW_MS = 10_000;
 
-function log(...args) {
+function log(...args: unknown[]) {
   console.log(`[fill-fresh ${new Date().toISOString()}]`, ...args);
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number) {
+  return new Promise((resolve: any) => setTimeout(resolve, ms));
 }
 
 function readTmdbKey() {
@@ -23,13 +24,13 @@ function readTmdbKey() {
   const line =
     raw
       .split(/\r?\n/)
-      .map((part) => part.trim())
-      .find((part) => part && !part.startsWith('#')) || '';
+      .map((part: any) => part.trim())
+      .find((part: any) => part && !part.startsWith('#')) || '';
   return line.replace(/^TMDB_API_KEY=/, '').replace(/^['"]|['"]$/g, '').trim();
 }
 
 function createLimiter() {
-  const stamps = [];
+  const stamps: number[] = [];
   return async function take() {
     for (;;) {
       const now = Date.now();
@@ -45,15 +46,15 @@ function createLimiter() {
 
 const takeSlot = createLimiter();
 
-async function tmdbJson(url, key) {
+async function tmdbJson(url: string, key: string) {
   await takeSlot();
-  const headers = { Accept: 'application/json' };
+  const headers: Record<string, string> = { Accept: 'application/json' };
   const requestUrl = new URL(url);
   if (key.startsWith('ey')) headers.Authorization = `Bearer ${key}`;
   else requestUrl.searchParams.set('api_key', key);
   const response = await fetch(requestUrl, { headers });
   if (response.status === 429 || response.status >= 500) {
-    const err = new Error(`HTTP_${response.status}`);
+    const err = new Error(`HTTP_${response.status}`) as Error & { status: number };
     err.status = response.status;
     throw err;
   }
@@ -61,12 +62,12 @@ async function tmdbJson(url, key) {
   return response.json();
 }
 
-async function tmdbJsonRetry(url, key) {
-  let last;
+async function tmdbJsonRetry(url: string, key: string) {
+  let last: unknown;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
       return await tmdbJson(url, key);
-    } catch (err) {
+    } catch (err: any) {
       last = err;
       const status = err && err.status;
       if (status && status !== 429 && status < 500) throw err;
@@ -76,7 +77,7 @@ async function tmdbJsonRetry(url, key) {
   throw last;
 }
 
-function pickOverviews(details) {
+function pickOverviews(details: any) {
   const rows = details?.translations?.translations;
   let fa = '';
   let en = '';
@@ -94,7 +95,7 @@ function pickOverviews(details) {
   return { overviewFa: fa, overviewEn: en };
 }
 
-function pickRelease(details, mediaType) {
+function pickRelease(details: any, mediaType: string) {
   if (mediaType === 'tv') {
     const episode = details?.last_episode_to_air;
     return {
@@ -107,26 +108,26 @@ function pickRelease(details, mediaType) {
   return { releasedOn: details?.release_date || null, latestSeason: null };
 }
 
-function maxSeason(raw) {
+function maxSeason(raw: unknown) {
   try {
-    const seasons = JSON.parse(raw || '{}').seasons;
+    const seasons = JSON.parse(String(raw || '{}')).seasons;
     if (!Array.isArray(seasons)) return 0;
-    return seasons.reduce((max, season) => Math.max(max, Number(season.season) || 0), 0);
+    return seasons.reduce((max: any, season: any) => Math.max(max, Number(season.season) || 0), 0);
   } catch {
     return 0;
   }
 }
 
-async function candidates(db) {
+async function candidates(db: MysqlConn) {
   const rows = await db.all(`SELECT i.imdb_id AS imdbId, i.type AS type, i.year AS year, i.sources_json AS sources,
               m.released_on AS releasedOn
        FROM items i
        LEFT JOIN title_meta m ON m.imdb_id = i.imdb_id
        WHERE i.year >= 2020
        ORDER BY i.year DESC, i.sort_index`);
-  return rows.filter((row) => {
+  return rows.filter((row: Record<string, unknown>) => {
     if (row.releasedOn) return false;
-    if (row.year >= 2026) return true;
+    if (Number(row.year) >= 2026) return true;
     return row.type === 'series' && maxSeason(row.sources) >= 2;
   });
 }
@@ -157,7 +158,7 @@ async function main() {
     const row = rows[i];
     try {
       const found = await tmdbJsonRetry(
-        `https://api.themoviedb.org/3/find/${encodeURIComponent(row.imdbId)}?external_source=imdb_id`,
+        `https://api.themoviedb.org/3/find/${encodeURIComponent(String(row.imdbId))}?external_source=imdb_id`,
         key,
       );
       const shows = Array.isArray(found?.tv_results) ? found.tv_results : [];
@@ -195,7 +196,7 @@ async function main() {
         release.latestSeason,
       );
       filled += 1;
-    } catch (err) {
+    } catch (err: any) {
       log('fail', row.imdbId, err instanceof Error ? err.message : String(err));
     }
     if ((i + 1) % 10 === 0 || i + 1 === rows.length) {
@@ -206,7 +207,7 @@ async function main() {
   log('done', filled);
 }
 
-main().catch((err) => {
+main().catch((err: unknown) => {
   console.error('[fill-fresh] FATAL', err);
   process.exit(1);
 });

@@ -101,8 +101,9 @@ export async function getPosterUrl(query: PosterQuery): Promise<string | null> {
       return null;
     }
     const cached = await getPoster(imdbId);
-    if (cached?.uri && cached.gen === POSTER_GEN) {
-      const fileUri = usableFileUri(cached.uri);
+    const cachedGen = await getMeta('poster_gen');
+    if (cached?.fileUri && cachedGen === POSTER_GEN) {
+      const fileUri = usableFileUri(cached.fileUri);
       if (fileUri) {
         memory.set(imdbId, fileUri);
         return fileUri;
@@ -111,7 +112,8 @@ export async function getPosterUrl(query: PosterQuery): Promise<string | null> {
     const fileUri = await cachePosterFile(imdbId, remote);
     const resolved = fileUri || remote;
     memory.set(imdbId, resolved);
-    await upsertPoster(imdbId, resolved, POSTER_GEN);
+    await upsertPoster(imdbId, remote, fileUri);
+    await setMeta('poster_gen', POSTER_GEN);
     return resolved;
   })();
 

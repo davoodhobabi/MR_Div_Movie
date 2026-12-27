@@ -1,3 +1,4 @@
+import type { CompatRequest, CompatResponse } from '../http/http.type.ts';
 import { openCatalogDb } from '../db/catalogDb.ts';
 
 const IMDB_ID_RE = /^tt\d{5,}$/i;
@@ -13,22 +14,22 @@ const imageCache = new Map(); // id -> { body, contentType }
 const inflightUrl = new Map();
 const inflightImage = new Map();
 let active = 0;
-const waiters = [];
+const waiters: Array<() => void> = [];
 
-function normalizeImdbId(raw) {
+function normalizeImdbId(raw: unknown) {
   return String(raw || '')
     .trim()
     .toLowerCase();
 }
 
-function suggestionUrl(imdbId) {
+function suggestionUrl(imdbId: string) {
   const id = normalizeImdbId(imdbId);
   const first = id[0] || 't';
   return `https://v2.sg.media-imdb.com/suggestion/${first}/${id}.json`;
 }
 
 
-function compactPosterUrl(url) {
+function compactPosterUrl(url: string) {
   if (!url || typeof url !== 'string') return null;
   if (!/^https:\/\/m\.media-amazon\.com\//i.test(url)) return url;
   return url.replace(/\._V1_[^./]*\.(jpe?g|png|webp)$/i, '._V1_UX342.$1');
@@ -36,7 +37,7 @@ function compactPosterUrl(url) {
 
 async function acquire() {
   if (active >= MAX_CONCURRENCY) {
-    await new Promise((resolve) => waiters.push(resolve));
+    await new Promise((resolve: any) => waiters.push(resolve));
   }
   active += 1;
 }
@@ -47,7 +48,7 @@ function release() {
   if (next) next();
 }
 
-async function lookupImdbPosterUrl(imdbId) {
+async function lookupImdbPosterUrl(imdbId: string) {
   const id = normalizeImdbId(imdbId);
   if (!IMDB_ID_RE.test(id)) return null;
   if (urlCache.has(id)) return urlCache.get(id);
@@ -72,7 +73,7 @@ async function lookupImdbPosterUrl(imdbId) {
       const data = await response.json();
       const rows = Array.isArray(data?.d) ? data.d : [];
       const hit =
-        rows.find((row) => normalizeImdbId(row?.id) === id) || rows[0];
+        rows.find((row: Record<string, unknown>) => normalizeImdbId(row?.id) === id) || rows[0];
       const imageUrl = hit?.i?.imageUrl;
       if (typeof imageUrl !== 'string' || !imageUrl.startsWith('https://')) {
         urlCache.set(id, null);
@@ -92,7 +93,7 @@ async function lookupImdbPosterUrl(imdbId) {
   return job;
 }
 
-function allowedImageUrl(raw) {
+function allowedImageUrl(raw: unknown) {
   if (!raw || typeof raw !== 'string') return null;
   try {
     const url = new URL(raw);
@@ -112,7 +113,7 @@ async function catalogDb() {
   }
 }
 
-async function storedPosterUrl(imdbId) {
+async function storedPosterUrl(imdbId: string) {
   try {
     const db = await catalogDb();
     const row = await db?.get('SELECT poster_url FROM title_meta WHERE imdb_id = ?', imdbId);
@@ -122,7 +123,7 @@ async function storedPosterUrl(imdbId) {
   }
 }
 
-async function rememberPosterUrl(imdbId, imageUrl) {
+async function rememberPosterUrl(imdbId: string, imageUrl: string) {
   try {
     const db = await catalogDb();
     await db?.run(
@@ -137,7 +138,7 @@ async function rememberPosterUrl(imdbId, imageUrl) {
   }
 }
 
-async function fetchImageBytes(imageUrl) {
+async function fetchImageBytes(imageUrl: string) {
   const target = allowedImageUrl(imageUrl);
   if (!target) return null;
   if (imageCache.has(target)) return imageCache.get(target);
@@ -175,7 +176,7 @@ async function fetchImageBytes(imageUrl) {
   return job;
 }
 
-async function fetchPosterBytes(imdbId) {
+async function fetchPosterBytes(imdbId: string) {
   const id = normalizeImdbId(imdbId);
   if (imageCache.has(id)) return imageCache.get(id);
 
@@ -218,20 +219,20 @@ async function fetchPosterBytes(imdbId) {
   return job;
 }
 
-function applyCors(res) {
+function applyCors(res: CompatResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Accept, Content-Type');
 }
 
-function requestUrl(req) {
+function requestUrl(req: CompatRequest) {
   const raw = req.url || '/';
   if (/^https?:\/\//i.test(raw)) return new URL(raw);
   const host = req.headers.host || 'localhost';
   return new URL(raw, `http://${host}`);
 }
 
-async function handlePosterImage(req, res, options = {}) {
+async function handlePosterImage(req: CompatRequest, res: CompatResponse, options: Record<string, unknown> = {}) {
   const parsed = requestUrl(req);
   if (!options.force && parsed.pathname !== '/api/poster-image') {
     return false;
@@ -288,7 +289,7 @@ async function handlePosterImage(req, res, options = {}) {
     } else {
       res.end(row.body);
     }
-  } catch (err) {
+  } catch (err: any) {
     const aborted =
       err instanceof Error &&
       (err.name === 'AbortError' || /aborted|timeout/i.test(err.message));

@@ -1,4 +1,7 @@
 import { ensureAuthDb } from '../auth/authDb.ts';
+import { ensureSupportDb } from '../support/support.logical.ts';
+import { ensureChecksDb } from '../checks/checksStore.logical.ts';
+import { ensurePushDb } from '../push/push.logical.ts';
 import { openCatalogDb } from './catalogDb.ts';
 import { openMysql } from './mysql.logical.ts';
 import type { MigrateStatus, TableStatus } from './migrate.type.ts';
@@ -17,12 +20,20 @@ export const REQUIRED_TABLES = [
   'favorites',
   'progress',
   'rate_events',
+  'support_messages',
+  'check_runs',
+  'push_tokens',
+  'push_messages',
+  'push_reads',
 ] as const;
 
 export async function migrateSchema() {
   const catalog = await openCatalogDb();
   await catalog.close();
   await ensureAuthDb();
+  await ensureSupportDb();
+  await ensureChecksDb();
+  await ensurePushDb();
 }
 
 export async function readMigrateStatus(): Promise<MigrateStatus> {

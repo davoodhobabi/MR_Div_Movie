@@ -1,12 +1,13 @@
+import type { MysqlConn } from '../db/mysql.type.ts';
 import { lookupImdbPosterUrl } from '../media/imdbPoster.ts';
 
 const CONCURRENCY = 4;
 
-function log(...args) {
+function log(...args: unknown[]) {
   console.log('[poster-urls]', ...args);
 }
 
-async function mapPool(items, limit, worker) {
+async function mapPool(items: unknown[], limit: number, worker: (item: any, index: number) => Promise<void> | void) {
   let cursor = 0;
   async function run() {
     while (cursor < items.length) {
@@ -19,7 +20,7 @@ async function mapPool(items, limit, worker) {
   await Promise.all(Array.from({ length: width }, () => run()));
 }
 
-async function fillPosterUrls(db, sinceIso) {
+async function fillPosterUrls(db: MysqlConn, sinceIso: string) {
   const since = sinceIso || '1970-01-01T00:00:00.000Z';
   const rows = await db.all(`SELECT i.imdb_id AS imdbId
        FROM items i
@@ -37,11 +38,11 @@ async function fillPosterUrls(db, sinceIso) {
   `);
   let saved = 0;
   let missing = 0;
-  await mapPool(rows, CONCURRENCY, async (row, index) => {
+  await mapPool(rows, CONCURRENCY, async (row: Record<string, unknown>, index: number) => {
     let url = null;
     try {
-      url = await lookupImdbPosterUrl(row.imdbId);
-    } catch (err) {
+      url = await lookupImdbPosterUrl(String(row.imdbId));
+    } catch (err: any) {
       log('fail', row.imdbId, err instanceof Error ? err.message : String(err));
     }
     if (typeof url === 'string' && /^https:\/\//i.test(url)) {

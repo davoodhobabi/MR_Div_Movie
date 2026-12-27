@@ -1,5 +1,6 @@
 import { spawnInherit } from '../proc/proc.logical.ts';
 import { catalogDataDir } from '../db/catalogDb.ts';
+import { bunBin } from '../runtime/bunBin.logical.ts';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
@@ -32,15 +33,15 @@ function markRun() {
 }
 
 let running = false;
-let timer = null;
+let timer: ReturnType<typeof setTimeout> | null = null;
 
-function waitFor(ms) {
+function waitFor(ms: number) {
   if (timer) clearTimeout(timer);
   timer = setTimeout(runUpdate, ms);
   if (typeof timer.unref === 'function') timer.unref();
 }
 
-function schedule(failed) {
+function schedule(failed: boolean) {
   if (process.env.CATALOG_AUTO_UPDATE === '0') return;
   const elapsed = Date.now() - lastRun();
   const wait = failed
@@ -61,14 +62,14 @@ function runUpdate() {
   const script = path.join(import.meta.dir, 'updateCatalog.ts');
   console.log('[catalog-schedule] starting', script);
   try {
-    const child = spawnInherit(['bun', script], import.meta.dir);
-    void child.exited.then((code) => {
+    const child = spawnInherit([bunBin(), script], import.meta.dir);
+    void child.exited.then((code: number) => {
       running = false;
       console.log('[catalog-schedule] finished', code);
       if (code === 0) markRun();
       schedule(code !== 0);
     });
-  } catch (err) {
+  } catch (err: any) {
     running = false;
     console.error('[catalog-schedule] failed to start', err instanceof Error ? err.message : String(err));
     schedule(true);

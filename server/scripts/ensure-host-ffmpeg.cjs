@@ -1,5 +1,5 @@
 /**
- * Download a Linux x86_64 static ffmpeg into host/vendor/ffmpeg for cPanel remux.
+ * Download a Linux x86_64 static ffmpeg into vendor/ffmpeg for cPanel remux.
  * Usage: node scripts/ensure-host-ffmpeg.cjs
  */
 const fs = require('fs');
@@ -8,7 +8,7 @@ const https = require('https');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const VENDOR = path.join(ROOT, 'host', 'vendor');
+const VENDOR = path.join(ROOT, 'vendor');
 const DEST = path.join(VENDOR, 'ffmpeg');
 const URL =
   process.env.FFMPEG_STATIC_URL ||

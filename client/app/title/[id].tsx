@@ -241,7 +241,6 @@ export default function TitleScreen() {
     );
   }
 
-  const imdbUrl = `https://www.imdb.com/title/${item.imdbId}/`;
   const kind = isSeries ? strings.series : strings.movie;
   const votes =
     item.imdbVotes != null ? item.imdbVotes.toLocaleString('fa-IR') : '—';
@@ -352,25 +351,26 @@ export default function TitleScreen() {
           headerStyle: {
             backgroundColor: colors.background,
           },
-          headerLeft: Platform.OS === 'web' ? () => <WebTitleBackButton /> : undefined,
-          headerLeftContainerStyle:
+          headerLeft:
             Platform.OS === 'web'
-              ? styles.webBackWrap
+              ? () => (
+                  <View style={styles.webBackWrap}>
+                    <WebTitleBackButton />
+                  </View>
+                )
               : undefined,
-          headerTitleContainerStyle:
-            Platform.OS === 'web'
-              ? styles.webTitleWrap
-              : {
-                  width: navTitleWidth,
-                  maxWidth: navTitleWidth,
-                  paddingVertical: 8,
-                  alignItems: 'center',
-                },
           headerTitle: () => (
             <View
               style={[
                 styles.navTitleWrap,
-                Platform.OS === 'web' ? styles.webNavTitle : { width: navTitleWidth },
+                Platform.OS === 'web'
+                  ? [styles.webTitleWrap, styles.webNavTitle]
+                  : {
+                      width: navTitleWidth,
+                      maxWidth: navTitleWidth,
+                      paddingVertical: 8,
+                      alignItems: 'center',
+                    },
               ]}
             >
               {persian ? (
@@ -610,18 +610,6 @@ export default function TitleScreen() {
                   </Glass>
                 </TvPressable>
               </View>
-              <TvPressable
-                onPress={() => Linking.openURL(imdbUrl)}
-                style={({ pressed }) => [
-                  styles.imdbLink,
-                  pressed && styles.linkPressed,
-                ]}
-                accessibilityRole="link"
-                accessibilityLabel={strings.openImdb}
-              >
-                <Ionicons name="open-outline" size={14} color={colors.accent} />
-                <Text style={styles.imdbLinkText}>{strings.openImdb}</Text>
-              </TvPressable>
             </View>
 
             {item.details ? (
@@ -967,18 +955,6 @@ const styles = StyleSheet.create({
   },
   favoriteChipOn: {
     borderColor: `${colors.accent}88`,
-  },
-  imdbLink: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 6,
-    paddingVertical: 2,
-  },
-  imdbLinkText: {
-    color: colors.accent,
-    fontSize: 13,
-    fontFamily: fonts.medium,
   },
   linkPressed: {
     opacity: 0.85,

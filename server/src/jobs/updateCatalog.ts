@@ -1,3 +1,5 @@
+import type { CompatRequest, CompatResponse } from '../http/http.type.ts';
+import type { MysqlConn } from '../db/mysql.type.ts';
 import { loadEnv } from '../env.logical.ts';
 import { acquireCatalogLock,
   catalogDataDir,
@@ -29,8 +31,8 @@ const RATE_WINDOW_MS = 10_000;
 const PERSIAN_RE = /[\u0600-\u06FF]/;
 const IMDB_RE = /^tt\d{5,}$/i;
 
-function log(...args) {
-  const line = `[update-catalog ${new Date().toISOString()}] ${args.map((item) => String(item)).join(' ')}`;
+function log(...args: unknown[]) {
+  const line = `[update-catalog ${new Date().toISOString()}] ${args.map((item: unknown) => String(item)).join(' ')}`;
   try {
     fs.appendFileSync(path.join(import.meta.dir, 'catalog-update.log'), `${line}\n`);
   } catch {
@@ -38,12 +40,12 @@ function log(...args) {
   console.log(line);
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number) {
+  return new Promise((resolve: any) => setTimeout(resolve, ms));
 }
 
 function createLimiter() {
-  const stamps = [];
+  const stamps: number[] = [];
   return async function take() {
     for (;;) {
       const now = Date.now();
@@ -60,8 +62,8 @@ function createLimiter() {
 
 const takeSlot = createLimiter();
 
-function download(url) {
-  return new Promise((resolve, reject) => {
+function download(url: string) {
+  return new Promise((resolve: any, reject: any) => {
     const lib = url.startsWith('https') ? https : http;
     const req = lib.get(
       url,
@@ -72,7 +74,7 @@ function download(url) {
         },
         timeout: 180_000,
       },
-      (res) => {
+      (res: any) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
           download(new URL(res.headers.location, url).toString()).then(resolve, reject);
           return;
@@ -82,8 +84,8 @@ function download(url) {
           res.resume();
           return;
         }
-        const chunks = [];
-        res.on('data', (chunk) => chunks.push(chunk));
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
         res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
       },
     );
@@ -109,8 +111,8 @@ function readTmdbKeyFile() {
   const line =
     raw
       .split(/\r?\n/)
-      .map((part) => part.trim())
-      .find((part) => part && !part.startsWith('#')) || '';
+      .map((part: any) => part.trim())
+      .find((part: any) => part && !part.startsWith('#')) || '';
   return line.replace(/^TMDB_API_KEY=/, '').replace(/^['"]|['"]$/g, '').trim();
 }
 
@@ -121,7 +123,7 @@ function tmdbAuth() {
   return { key, jwt };
 }
 
-async function fetchJson(url, headers, timeoutMs = 20_000) {
+async function fetchJson(url: string, headers: Record<string, string>, timeoutMs: number = 20_000) {
   await takeSlot();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -132,14 +134,14 @@ async function fetchJson(url, headers, timeoutMs = 20_000) {
     });
     if (response.status === 429 || response.status >= 500) {
       const retryAfter = Number(response.headers.get('retry-after'));
-      const err = new Error(`HTTP_${response.status}`);
+      const err = new Error(`HTTP_${response.status}`) as Error & { retryAfterMs: number; status: number };
       err.retryAfterMs = Number.isFinite(retryAfter) ? retryAfter * 1000 : 0;
       err.status = response.status;
       throw err;
     }
     if (response.status === 404) return null;
     if (!response.ok) {
-      const err = new Error(`HTTP_${response.status}`);
+      const err = new Error(`HTTP_${response.status}`) as Error & { status: number };
       err.status = response.status;
       throw err;
     }
@@ -149,12 +151,12 @@ async function fetchJson(url, headers, timeoutMs = 20_000) {
   }
 }
 
-async function fetchJsonRetry(url, headers) {
-  let last;
+async function fetchJsonRetry(url: string, headers: Record<string, string>) {
+  let last: unknown;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
       return await fetchJson(url, headers);
-    } catch (err) {
+    } catch (err: any) {
       last = err;
       const status = err && err.status;
       if (status && status !== 429 && status < 500) throw err;
@@ -165,7 +167,7 @@ async function fetchJsonRetry(url, headers) {
   throw last;
 }
 
-function tmdbUrl(pathname, params, auth) {
+function tmdbUrl(pathname: string, params: Record<string, string>, auth: any) {
   const url = new URL(`https://api.themoviedb.org/3${pathname}`);
   for (const [key, value] of Object.entries(params)) {
     if (value != null && value !== '') url.searchParams.set(key, String(value));
@@ -174,8 +176,8 @@ function tmdbUrl(pathname, params, auth) {
   return url.toString();
 }
 
-function tmdbHeaders(auth) {
-  const headers = {
+function tmdbHeaders(auth: any) {
+  const headers: Record<string, string> = {
     Accept: 'application/json',
     'User-Agent': 'DMovieCatalog/1.0 (+https://movie.mr-div.ir)',
   };
@@ -183,7 +185,7 @@ function tmdbHeaders(auth) {
   return headers;
 }
 
-function hitFrom(row, mediaType) {
+function hitFrom(row: Record<string, unknown>, mediaType: string) {
   if (!row?.id) return null;
   const originalLanguage =
     typeof row.original_language === 'string' && row.original_language
@@ -192,14 +194,15 @@ function hitFrom(row, mediaType) {
   return { mediaType, id: row.id, originalLanguage };
 }
 
-function pickHit(body, preferSeries) {
-  const movies = Array.isArray(body?.movie_results) ? body.movie_results : [];
-  const shows = Array.isArray(body?.tv_results) ? body.tv_results : [];
+function pickHit(body: unknown, preferSeries: boolean) {
+  const payload = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  const movies = Array.isArray(payload.movie_results) ? payload.movie_results : [];
+  const shows = Array.isArray(payload.tv_results) ? payload.tv_results : [];
   if (preferSeries) return hitFrom(shows[0], 'tv') || hitFrom(movies[0], 'movie');
   return hitFrom(movies[0], 'movie') || hitFrom(shows[0], 'tv');
 }
 
-function translationOverview(details, lang) {
+function translationOverview(details: any, lang: string) {
   const rows = details?.translations?.translations;
   if (!Array.isArray(rows)) return '';
   for (const row of rows) {
@@ -210,7 +213,7 @@ function translationOverview(details, lang) {
   return '';
 }
 
-function pickOverviews(details) {
+function pickOverviews(details: any) {
   const main = String(details?.overview || '').trim();
   const fa = translationOverview(details, 'fa') || (PERSIAN_RE.test(main) ? main : '');
   const en =
@@ -218,20 +221,20 @@ function pickOverviews(details) {
   return { overviewFa: fa, overviewEn: en };
 }
 
-function pickDirector(details, mediaType) {
+function pickDirector(details: any, mediaType: string) {
   if (mediaType === 'tv' && Array.isArray(details?.created_by) && details.created_by[0]?.name) {
     const created = details.created_by[0];
     return { name: String(created.name), profilePath: created.profile_path || null };
   }
   const crew = Array.isArray(details?.credits?.crew) ? details.credits.crew : [];
   const director =
-    crew.find((person) => person?.job === 'Director' && person?.name) ||
-    crew.find((person) => person?.job === 'Series Director' && person?.name);
+    crew.find((person: any) => person?.job === 'Director' && person?.name) ||
+    crew.find((person: any) => person?.job === 'Series Director' && person?.name);
   if (!director) return null;
   return { name: String(director.name), profilePath: director.profile_path || null };
 }
 
-function pickCast(details) {
+function pickCast(details: any) {
   const cast = Array.isArray(details?.credits?.cast) ? details.credits.cast : [];
   const out = [];
   for (const person of cast) {
@@ -246,11 +249,11 @@ function pickCast(details) {
   return out;
 }
 
-function pickRuntime(details, mediaType) {
+function pickRuntime(details: any, mediaType: string) {
   if (mediaType === 'tv') {
     const list = details?.episode_run_time;
     if (Array.isArray(list)) {
-      const hit = list.find((value) => Number.isFinite(value) && value > 0);
+      const hit = list.find((value: unknown) => Number.isFinite(Number(value)) && Number(value) > 0);
       return hit ?? null;
     }
     return null;
@@ -258,14 +261,14 @@ function pickRuntime(details, mediaType) {
   return Number.isFinite(details?.runtime) && details.runtime > 0 ? details.runtime : null;
 }
 
-function pickGenres(details) {
+function pickGenres(details: any) {
   if (!Array.isArray(details?.genres)) return [];
   return details.genres
-    .map((genre) => (genre?.name ? String(genre.name).trim() : ''))
+    .map((genre: any) => (genre?.name ? String(genre.name).trim() : ''))
     .filter(Boolean);
 }
 
-async function fetchTmdb(imdbId, preferSeries, auth) {
+async function fetchTmdb(imdbId: string, preferSeries: boolean, auth: any) {
   const headers = tmdbHeaders(auth);
   const found = await fetchJsonRetry(
     tmdbUrl(`/find/${encodeURIComponent(imdbId)}`, { external_source: 'imdb_id' }, auth),
@@ -302,7 +305,7 @@ async function fetchTmdb(imdbId, preferSeries, auth) {
   };
 }
 
-function pickRelease(details, mediaType) {
+function pickRelease(details: any, mediaType: string) {
   if (mediaType === 'tv') {
     const episode = details?.last_episode_to_air;
     const releasedOn =
@@ -317,31 +320,31 @@ function pickRelease(details, mediaType) {
   };
 }
 
-function sourcesJson(item) {
+function sourcesJson(item: any) {
   return JSON.stringify({
     urls: item.urls || [],
     seasons: item.seasons || null,
   });
 }
 
-function seasonMax(seasons) {
+function seasonMax(seasons: unknown) {
   let max = 0;
-  for (const season of seasons || []) {
+  for (const season of (seasons as any[]) || []) {
     const number = Number(season && season.season);
     if (Number.isFinite(number) && number > max) max = number;
   }
   return max;
 }
 
-function seasonMaxFromJson(raw) {
+function seasonMaxFromJson(raw: unknown) {
   try {
-    return seasonMax(JSON.parse(raw || '{}').seasons);
+    return seasonMax(JSON.parse(String(raw || '{}')).seasons);
   } catch {
     return 0;
   }
 }
 
-async function syncArchive(db, items) {
+async function syncArchive(db: MysqlConn, items: any[]) {
   await db.exec('BEGIN IMMEDIATE');
   try {
     await db.exec('DROP TEMPORARY TABLE IF EXISTS seen');
@@ -350,7 +353,7 @@ async function syncArchive(db, items) {
     const previousRows = await db.all(`SELECT imdb_id, type, title, title_fa, year, sources_json,
                 fresh_at, fresh_season, added_at
          FROM items`);
-    const previous = new Map(previousRows.map((row) => [row.imdb_id, row]));
+    const previous = new Map(previousRows.map((row: Record<string, unknown>) => [row.imdb_id, row]));
     const hadCatalog = previous.size > 0;
     const seenAt = new Date().toISOString();
     const upsert = await db.prepare(`
@@ -376,7 +379,7 @@ async function syncArchive(db, items) {
     `);
     let freshTitles = 0;
     let freshSeasons = 0;
-    for (const item of items) {
+    for (const item of items as any[]) {
       await seen.run(item.imdbId);
       const prev = previous.get(item.imdbId);
       const nextSources = sourcesJson(item);
@@ -423,7 +426,7 @@ async function syncArchive(db, items) {
     await db.run('DELETE FROM title_meta WHERE imdb_id NOT IN (SELECT imdb_id FROM seen)');
     await db.exec('COMMIT');
     return removed.changes || 0;
-  } catch (err) {
+  } catch (err: any) {
     try {
       await db.exec('ROLLBACK');
     } catch {
@@ -432,12 +435,12 @@ async function syncArchive(db, items) {
   }
 }
 
-function warnUnknownHosts(items) {
+function warnUnknownHosts(items: any[]) {
   const unknown = new Set();
-  const visit = (raw) => {
+  const visit = (raw: unknown) => {
     if (!raw) return;
     try {
-      const host = new URL(raw).hostname;
+      const host = new URL(String(raw)).hostname;
       if (host && !isKnownVideoHost(host)) unknown.add(host);
     } catch {
     }
@@ -453,7 +456,7 @@ function warnUnknownHosts(items) {
   }
 }
 
-async function bumpRevision(db) {
+async function bumpRevision(db: MysqlConn) {
   const prev = Number(await getState(db, 'revision') || '0');
   const next = String(Number.isFinite(prev) ? prev + 1 : 1);
   const count = (await db.get('SELECT COUNT(*) AS count FROM items'))?.count;
@@ -487,7 +490,7 @@ const UPSERT_META = `
     original_language = COALESCE(excluded.original_language, title_meta.original_language)
 `;
 
-async function enrichTmdb(db, auth, limit) {
+async function enrichTmdb(db: MysqlConn, auth: any, limit: number) {
   const cutoff = Date.now() - STALE_MS;
   let rows = await db.all(`SELECT i.imdb_id AS imdbId, i.type AS type
        FROM items i
@@ -501,12 +504,12 @@ async function enrichTmdb(db, auth, limit) {
   let missing = 0;
   let failed = 0;
   let streak = 0;
-  const done = [];
+  const done: string[] = [];
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
-    done.push(row.imdbId);
+    done.push(String(row.imdbId));
     try {
-      const meta = await fetchTmdb(row.imdbId, row.type === 'series', auth);
+      const meta = (await fetchTmdb(String(row.imdbId), row.type === 'series', auth)) as any;
       await save.run(
         row.imdbId,
         meta.tmdbId ?? null,
@@ -528,7 +531,7 @@ async function enrichTmdb(db, auth, limit) {
       if (meta.status === 'ok') ok += 1;
       else missing += 1;
       streak = 0;
-    } catch (err) {
+    } catch (err: any) {
       failed += 1;
       streak += 1;
       const cause = err && err.cause ? err.cause.code || err.cause.message || '' : '';
@@ -550,7 +553,7 @@ async function enrichTmdb(db, auth, limit) {
   return done;
 }
 
-async function fillAnimeLanguages(db, auth) {
+async function fillAnimeLanguages(db: MysqlConn, auth: any) {
   const rows = await db.all(`SELECT i.imdb_id AS imdbId, i.type AS type
        FROM items i
        JOIN title_meta m ON m.imdb_id = i.imdb_id
@@ -567,7 +570,7 @@ async function fillAnimeLanguages(db, auth) {
     try {
       const found = await fetchJsonRetry(
         tmdbUrl(
-          `/find/${encodeURIComponent(row.imdbId)}`,
+          `/find/${encodeURIComponent(String(row.imdbId))}`,
           { external_source: 'imdb_id' },
           auth,
         ),
@@ -575,7 +578,7 @@ async function fillAnimeLanguages(db, auth) {
       );
       const hit = pickHit(found, row.type === 'series');
       if (hit?.originalLanguage) language = hit.originalLanguage;
-    } catch (err) {
+    } catch (err: any) {
       log(
         'anime language fail',
         row.imdbId,
@@ -603,7 +606,7 @@ async function loadArchiveText() {
     log('downloading', url);
     try {
       return await download(url);
-    } catch (err) {
+    } catch (err: any) {
       lastError = err;
       log('download failed', url, err instanceof Error ? err.message : String(err));
     }
@@ -611,14 +614,14 @@ async function loadArchiveText() {
   throw lastError || new Error('ARCHIVE_DOWNLOAD_FAILED');
 }
 
-async function storeRemoteUrls(db, since) {
-  await fillPosterUrls(db, since);
+async function storeRemoteUrls(db: MysqlConn, since: string | number) {
+  await fillPosterUrls(db, String(since));
   await refreshStoredPeople(db);
 }
 
 async function main() {
   loadEnv();
-  const note = (kind) => {
+  const note = (kind: any) => {
     try {
       fs.appendFileSync(
         path.join(import.meta.dir, 'catalog-update.log'),
@@ -649,8 +652,8 @@ async function main() {
     log('db', process.env.MYSQL_DATABASE || 'mysql');
     log('persian-only');
     const db = await openCatalogDb();
-    await fillPersianPlots(db, null);
-    await localizePeopleCredits(db, null);
+    await fillPersianPlots(db, undefined);
+    await localizePeopleCredits(db, undefined);
     await storeRemoteUrls(db, runStarted);
     await bumpRevision(db);
     db.close();
@@ -674,8 +677,8 @@ async function main() {
     }
     const touched = await enrichTmdb(db, auth, Number.isFinite(limit) ? limit : 0);
     if (!skipWikipedia) {
-      await fillPersianPlots(db, null);
-      await localizePeopleCredits(db, touched.length ? touched : null);
+      await fillPersianPlots(db, undefined);
+      await localizePeopleCredits(db, touched.length ? touched.map(String) : undefined);
     }
     await storeRemoteUrls(db, runStarted);
     await bumpRevision(db);
@@ -690,7 +693,7 @@ async function main() {
   const baseUrl = process.env.CATALOG_BASE_URL || ARCHIVE_BASE;
   log('db', process.env.MYSQL_DATABASE || 'mysql');
 
-  const text = await loadArchiveText();
+  const text = String(await loadArchiveText());
   const items = parseArchiveJs(text, baseUrl);
   log('parsed', items.length);
   warnUnknownHosts(items);
@@ -723,15 +726,15 @@ async function main() {
   await fillAnimeLanguages(db, auth);
   await storeRemoteUrls(db, runStarted);
   if (!skipWikipedia) {
-    await fillPersianPlots(db, null);
-    await localizePeopleCredits(db, touched.length ? touched : null);
+    await fillPersianPlots(db, undefined);
+    await localizePeopleCredits(db, touched.length ? touched.map(String) : undefined);
   }
   await bumpRevision(db);
   db.close();
   log('done');
 }
 
-main().catch((err) => {
+main().catch((err: unknown) => {
   const message = `[update-catalog] FATAL ${err instanceof Error ? err.stack || err.message : String(err)}`;
   try {
     fs.appendFileSync(path.join(import.meta.dir, 'catalog-update.log'), `${message}\n`);

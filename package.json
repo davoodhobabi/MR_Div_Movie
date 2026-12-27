@@ -5,14 +5,15 @@
     "server": "npm --prefix server run start",
     "server:dev": "npm --prefix server run dev",
     "client": "npm --prefix client run web",
+    "admin": "npm --prefix admin run dev",
     "check": "npm --prefix server run check",
+    "check:server": "npm --prefix server run check:server",
     "db:migrate": "npm --prefix server run db:migrate",
     "db:status": "npm --prefix server run db:status",
     "db:copy-sqlite": "npm --prefix server run db:copy-sqlite",
     "catalog:update": "npm --prefix server run catalog:update",
     "deploy": "npm --prefix server run deploy",
     "deploy:dry": "npm --prefix server run deploy:dry",
-    "deploy:host": "npm --prefix server run deploy:host",
     "deploy:web": "npm --prefix server run deploy:web"
   }
 }

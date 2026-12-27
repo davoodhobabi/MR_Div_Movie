@@ -4,15 +4,15 @@ const STORAGE_RE = /\.hashuresport\.com$/i;
 const DONAYE_PATH_RE = /\/DonyayeSerial\//i;
 const CDN_MIRROR_RE = /^dls\d*\.[a-z0-9.-]+\.(?:top|icu|com)$/i;
 
-function isStorageHost(hostname) {
+function isStorageHost(hostname: string) {
   return STORAGE_RE.test(String(hostname || ''));
 }
 
-function isLegacyTopHost(hostname) {
+function isLegacyTopHost(hostname: string) {
   return LEGACY_TOP_RE.test(String(hostname || ''));
 }
 
-function isCatalogMediaHostname(hostname) {
+function isCatalogMediaHostname(hostname: string) {
   const host = String(hostname || '');
   if (!host) return false;
   if (isLegacyTopHost(host)) return true;
@@ -20,11 +20,11 @@ function isCatalogMediaHostname(hostname) {
   return CDN_MIRROR_RE.test(host);
 }
 
-function isKnownVideoHost(hostname) {
+function isKnownVideoHost(hostname: string) {
   return isCatalogMediaHostname(hostname);
 }
 
-function allowedCatalogMediaUrl(raw) {
+function allowedCatalogMediaUrl(raw: unknown) {
   if (!raw || typeof raw !== 'string') return null;
   try {
     const url = new URL(raw);

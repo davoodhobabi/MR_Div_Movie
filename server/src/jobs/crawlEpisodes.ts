@@ -1,3 +1,4 @@
+import type { MysqlConn } from '../db/mysql.type.ts';
 import { catalogDataDir } from '../db/catalogDb.ts';
 import { allowedFolder, fetchEpisodeList } from '../media/episodeListing.ts';
 import * as fs from 'node:fs';
@@ -7,7 +8,7 @@ const STALE_MS = 24 * 60 * 60 * 1000;
 const ERROR_RETRY_MS = 6 * 60 * 60 * 1000;
 const CONCURRENCY = 4;
 
-function log(...args) {
+function log(...args: unknown[]) {
   console.log('[episodes]', ...args);
 }
 
@@ -15,7 +16,7 @@ function episodeLockPath() {
   return path.join(catalogDataDir(), 'catalog.episodes.lock');
 }
 
-function pidAlive(pid) {
+function pidAlive(pid: number) {
   if (!pid || !Number.isFinite(pid)) return false;
   try {
     process.kill(pid, 0);
@@ -28,10 +29,10 @@ function pidAlive(pid) {
 function acquireEpisodeLock() {
   const lockPath = episodeLockPath();
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
-  let fd;
+  let fd: number;
   try {
     fd = fs.openSync(lockPath, 'wx');
-  } catch (err) {
+  } catch (err: any) {
     if (!err || err.code !== 'EEXIST') throw err;
     let existing = 0;
     try {
@@ -70,13 +71,13 @@ function acquireEpisodeLock() {
   return release;
 }
 
-async function collectFolders(db) {
+async function collectFolders(db: MysqlConn) {
   const rows = await db.all(`SELECT sources_json FROM items WHERE type = 'series'`);
   const folders = new Map();
   for (const row of rows) {
-    let parsed;
+    let parsed: any;
     try {
-      parsed = JSON.parse(row.sources_json || '{}');
+      parsed = JSON.parse(String(row.sources_json || '{}'));
     } catch {
       continue;
     }
@@ -96,7 +97,7 @@ async function collectFolders(db) {
   return folders;
 }
 
-function isDue(stored, expected) {
+function isDue(stored: Record<string, unknown> | undefined, expected: number) {
   if (!stored) return true;
   const age = Date.now() - Number(stored.fetched_at || 0);
   if (stored.status !== 'ok') return age > ERROR_RETRY_MS;
@@ -104,7 +105,7 @@ function isDue(stored, expected) {
   return age > STALE_MS;
 }
 
-async function mapPool(items, limit, worker) {
+async function mapPool(items: unknown[], limit: number, worker: (item: any, index: number) => Promise<void> | void) {
   let cursor = 0;
   async function run() {
     while (cursor < items.length) {
@@ -117,13 +118,13 @@ async function mapPool(items, limit, worker) {
   await Promise.all(Array.from({ length: width }, () => run()));
 }
 
-async function crawlEpisodes(db) {
+async function crawlEpisodes(db: MysqlConn) {
   const release = acquireEpisodeLock();
   if (!release) return { due: 0, ok: 0, empty: 0, failed: 0 };
   try {
     const folders = await collectFolders(db);
     const known = await db.prepare('SELECT folder_url, episode_count, fetched_at, status FROM folder_episodes');
-    const stored = new Map((await known.all()).map((row) => [row.folder_url, row]));
+    const stored = new Map((await known.all()).map((row: Record<string, unknown>) => [row.folder_url, row]));
     const due = [];
     for (const [folderUrl, expected] of folders) {
       if (isDue(stored.get(folderUrl), expected)) due.push(folderUrl);
@@ -142,16 +143,16 @@ async function crawlEpisodes(db) {
     let empty = 0;
     let failed = 0;
     let blocked = false;
-    await mapPool(due, CONCURRENCY, async (folderUrl, index) => {
+    await mapPool(due, CONCURRENCY, async (folderUrl: string, index: number) => {
       if (blocked) return;
-      let episodes = [];
+      let episodes: Array<{ name: string; url: string }> = [];
       let status = 'error';
       try {
         const result = await fetchEpisodeList(folderUrl);
         if (blocked) return;
         episodes = result.episodes;
         status = result.status === 'ok' ? 'ok' : 'empty';
-      } catch (err) {
+      } catch (err: any) {
         const message = err instanceof Error ? err.message : String(err);
         if (message === 'IRAN_IP_REQUIRED') {
           blocked = true;

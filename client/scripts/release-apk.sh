@@ -194,9 +194,9 @@ perl -i -pe "s/versionName\\s+\\\"[^\\\"]+\\\"/versionName \\\"$VERSION\\\"/" an
 APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
 SERVER_ROOT="$(cd "$ROOT/../server" && pwd)"
 RELEASES_DIR="$ROOT/releases"
-DOWNLOADS_DIR="$SERVER_ROOT/host/downloads"
+DOWNLOADS_DIR="$SERVER_ROOT/downloads"
 PUBLIC_DOWNLOADS="$ROOT/public/downloads"
-DIST_DOWNLOADS="$SERVER_ROOT/host/dist/downloads"
+DIST_DOWNLOADS="$ROOT/dist/downloads"
 mkdir -p "$RELEASES_DIR/android" "$RELEASES_DIR/tv" "$RELEASES_DIR/web" \
   "$DOWNLOADS_DIR" "$PUBLIC_DOWNLOADS" "$DIST_DOWNLOADS"
 # One dual APK (phone + TV). Archive names carry version + versionCode + target.

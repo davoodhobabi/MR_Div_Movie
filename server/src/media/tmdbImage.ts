@@ -1,8 +1,9 @@
+import type { CompatRequest, CompatResponse } from '../http/http.type.ts';
 const SIZES = new Set(['w92', 'w154', 'w185', 'w342', 'w500', 'w780', 'original']);
 const PATH_RE = /^\/[A-Za-z0-9._~-]+$/;
 const FETCH_TIMEOUT_MS = 12_000;
 
-function sendImageBytes(req, res, body, contentType, cacheSeconds) {
+function sendImageBytes(req: CompatRequest, res: CompatResponse, body: Buffer, contentType: string | null, cacheSeconds: number) {
   res.statusCode = 200;
   res.setHeader('Content-Type', contentType || 'image/jpeg');
   res.setHeader('Cache-Control', `public, max-age=${cacheSeconds}`);
@@ -11,14 +12,14 @@ function sendImageBytes(req, res, body, contentType, cacheSeconds) {
   else res.end(body);
 }
 
-function requestUrl(req) {
+function requestUrl(req: CompatRequest) {
   const raw = req.url || '/';
   if (/^https?:\/\//i.test(raw)) return new URL(raw);
   const host = req.headers.host || 'localhost';
   return new URL(raw, `http://${host}`);
 }
 
-async function handleTmdbImage(req, res) {
+async function handleTmdbImage(req: CompatRequest, res: CompatResponse) {
   const parsed = requestUrl(req);
   if (parsed.pathname !== '/api/tmdb-image') return false;
 

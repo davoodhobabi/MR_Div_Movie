@@ -1,3 +1,5 @@
+import type { CompatRequest, CompatResponse } from '../http/http.type.ts';
+import { openMysql } from '../db/mysql.logical.ts';
 import { issueTokens, signMedia, verify } from './authTokens.ts';
 import * as authDb from './authDb.ts';
 
@@ -16,14 +18,14 @@ const MEDIA_PREFIXES = [
   '/api/v2/subtitles',
 ];
 
-function sendJson(res, status, body) {
+function sendJson(res: CompatResponse, status: number, body: unknown) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(body));
 }
 
-function clientIp(req) {
+function clientIp(req: CompatRequest) {
   const forwarded = req.headers['x-forwarded-for'];
   if (typeof forwarded === 'string' && forwarded.trim()) {
     return forwarded.split(',')[0].trim().slice(0, 64);
@@ -31,25 +33,25 @@ function clientIp(req) {
   return String(req.socket?.remoteAddress || '0').slice(0, 64);
 }
 
-function bearer(req) {
+function bearer(req: CompatRequest) {
   const header = req.headers.authorization || '';
   const match = /^Bearer\s+(\S+)/i.exec(String(header));
   return match ? match[1] : '';
 }
 
-function englishDigits(value) {
+function englishDigits(value: unknown) {
   return String(value || '')
-    .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
-    .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
+    .replace(/[۰-۹]/g, (digit: any) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+    .replace(/[٠-٩]/g, (digit: any) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
 }
 
-function pairCode(value) {
+function pairCode(value: unknown) {
   if (typeof value !== 'string') return '';
   const code = englishDigits(value).replace(/\D/g, '');
   return /^\d{6}$/.test(code) ? code : '';
 }
 
-function normalizeEmail(value) {
+function normalizeEmail(value: unknown) {
   if (typeof value !== 'string') return '';
   const email = value.trim().toLowerCase();
   if (email.length < 6 || email.length > 254) return '';
@@ -57,15 +59,15 @@ function normalizeEmail(value) {
   return email;
 }
 
-function passwordOk(value) {
+function passwordOk(value: unknown) {
   return typeof value === 'string' && value.length >= 8 && value.length <= 128;
 }
 
-function readBody(req) {
+function readBody(req: CompatRequest): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
-    const chunks = [];
+    const chunks: Buffer[] = [];
     let size = 0;
-    req.on('data', (chunk) => {
+    req.on('data', (chunk: Buffer) => {
       size += chunk.length;
       if (size > 8192) {
         reject(new Error('BODY'));
@@ -91,21 +93,21 @@ function readBody(req) {
   });
 }
 
-function tokenPayload(userId, refreshToken) {
+function tokenPayload(userId: string, refreshToken: string) {
   return issueTokens(userId, refreshToken);
 }
 
-function isMedia(pathname) {
+function isMedia(pathname: string) {
   return MEDIA_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+    (prefix: any) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );
 }
 
-function rewrite(req) {
+function rewrite(req: CompatRequest) {
   req.url = String(req.url || '/').replace(/^\/api\/v2\//, '/api/');
 }
 
-function premature(position, duration) {
+function premature(position: any, duration: any) {
   if (!Number.isFinite(position) || position < 20) return true;
   if (Number.isFinite(duration) && duration > 30) {
     return position / duration < 0.02 && position < 45;
@@ -113,33 +115,34 @@ function premature(position, duration) {
   return false;
 }
 
-function unfinished(position, duration) {
+function unfinished(position: any, duration: any) {
   if (premature(position, duration)) return false;
   if (Number.isFinite(duration) && duration > 30 && position / duration >= 0.92) return false;
   return true;
 }
 
-function progressEntry(body) {
+function progressEntry(body: unknown) {
   if (!body || typeof body !== 'object') return null;
-  const imdbId = typeof body.imdbId === 'string' ? body.imdbId.trim() : '';
-  const uri = typeof body.uri === 'string' ? body.uri.trim() : '';
+  const fields = body as Record<string, unknown>;
+  const imdbId = typeof fields.imdbId === 'string' ? fields.imdbId.trim() : '';
+  const uri = typeof fields.uri === 'string' ? fields.uri.trim() : '';
   if (!/^tt\d{5,}$/i.test(imdbId) || !uri || uri.length > 2000) return null;
-  const position = Number(body.position);
-  const duration = Number(body.duration);
+  const position = Number(fields.position);
+  const duration = Number(fields.duration);
   if (!Number.isFinite(position) || !Number.isFinite(duration)) return null;
   const edition =
-    body.edition === 'Dubbed' || body.edition === 'NoSub' ? body.edition : 'SoftSub';
-  const episodeIndex = Number(body.episodeIndex);
-  const episodeCount = Number(body.episodeCount);
+    fields.edition === 'Dubbed' || fields.edition === 'NoSub' ? fields.edition : 'SoftSub';
+  const episodeIndex = Number(fields.episodeIndex);
+  const episodeCount = Number(fields.episodeCount);
   return {
     imdbId,
     uri,
-    key: typeof body.key === 'string' && body.key.trim() ? body.key.slice(0, 500) : uri,
-    sourceTitle: typeof body.sourceTitle === 'string' ? body.sourceTitle.slice(0, 300) : '',
+    key: typeof fields.key === 'string' && fields.key.trim() ? fields.key.slice(0, 500) : uri,
+    sourceTitle: typeof fields.sourceTitle === 'string' ? fields.sourceTitle.slice(0, 300) : '',
     edition,
     referer:
-      typeof body.referer === 'string' && body.referer.trim()
-        ? body.referer.slice(0, 2000)
+      typeof fields.referer === 'string' && fields.referer.trim()
+        ? fields.referer.slice(0, 2000)
         : null,
     position,
     duration,
@@ -149,7 +152,7 @@ function progressEntry(body) {
   };
 }
 
-function progressJson(row) {
+function progressJson(row: Record<string, unknown>) {
   return {
     imdbId: row.imdb_id,
     uri: row.uri,
@@ -165,7 +168,7 @@ function progressJson(row) {
   };
 }
 
-async function handleProgress(req, res, parsed, userId) {
+async function handleProgress(req: CompatRequest, res: CompatResponse, parsed: URL, userId: string) {
   if (req.method === 'GET' && parsed.pathname === '/api/v2/progress') {
     sendJson(res, 200, (await authDb.listProgress(userId)).map(progressJson));
     return;
@@ -200,18 +203,18 @@ async function handleProgress(req, res, parsed, userId) {
   sendJson(res, 404, { error: 'not_found' });
 }
 
-function favoriteId(value) {
+function favoriteId(value: unknown) {
   if (typeof value !== 'string') return '';
   const id = value.trim();
   return /^tt\d{5,}$/i.test(id) && id.length <= 20 ? id : '';
 }
 
-async function handleFavorites(req, res, parsed, userId) {
+async function handleFavorites(req: CompatRequest, res: CompatResponse, parsed: URL, userId: string) {
   if (req.method === 'GET' && parsed.pathname === '/api/v2/favorites') {
     sendJson(
       res,
       200,
-      (await authDb.listFavorites(userId)).map((row) => ({
+      (await authDb.listFavorites(userId)).map((row: Record<string, unknown>) => ({
         imdbId: row.imdb_id,
         createdAt: row.created_at,
       })),
@@ -220,7 +223,7 @@ async function handleFavorites(req, res, parsed, userId) {
   }
   if (req.method === 'PUT' && parsed.pathname === '/api/v2/favorites') {
     const body = await readBody(req);
-    const imdbId = favoriteId(body && body.imdbId);
+    const imdbId = favoriteId(body && typeof body === 'object' ? (body as Record<string, unknown>).imdbId : '');
     if (!imdbId) {
       sendJson(res, 400, { error: 'invalid' });
       return;
@@ -241,13 +244,106 @@ async function handleFavorites(req, res, parsed, userId) {
   sendJson(res, 404, { error: 'not_found' });
 }
 
-async function handleAuth(req, res, parsed) {
+function englishAge(value: unknown) {
+  const digits = englishDigits(value).replace(/\D/g, '');
+  if (!digits) return null;
+  const age = Number(digits);
+  if (!Number.isInteger(age) || age < 1 || age > 120) return null;
+  return age;
+}
+
+function profileName(value: unknown) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/\s+/g, ' ').trim().slice(0, 80);
+}
+
+function profileGenre(value: unknown) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/\s+/g, ' ').trim().slice(0, 64);
+}
+
+function profileGenres(value: unknown, fallback: unknown) {
+  const source = Array.isArray(value) ? value : typeof fallback === 'string' ? [fallback] : null;
+  if (!source) return null;
+  const genres: string[] = [];
+  for (const item of source) {
+    const genre = profileGenre(item);
+    if (!genre || genres.includes(genre)) continue;
+    genres.push(genre);
+    if (genres.length >= 5) break;
+  }
+  return genres;
+}
+
+function profileIds(value: unknown) {
+  if (!Array.isArray(value)) return null;
+  const ids: string[] = [];
+  for (const item of value) {
+    const id = favoriteId(item);
+    if (!id || ids.includes(id)) continue;
+    ids.push(id);
+  }
+  return ids;
+}
+
+async function titlesExist(ids: string[]) {
+  if (!ids.length) return true;
+  const db = openMysql();
+  const placeholders = ids.map(() => '?').join(', ');
+  const rows = await db.all(`SELECT imdb_id FROM items WHERE imdb_id IN (${placeholders})`, ...ids);
+  const found = new Set(rows.map((row) => String(row.imdb_id)));
+  return ids.every((id) => found.has(id));
+}
+
+async function handleProfile(req: CompatRequest, res: CompatResponse, parsed: URL, userId: string) {
+  if (parsed.pathname !== '/api/v2/profile') {
+    sendJson(res, 404, { error: 'not_found' });
+    return;
+  }
+  if (req.method === 'GET') {
+    const profile = await authDb.getProfile(userId);
+    if (!profile) {
+      sendJson(res, 404, { error: 'not_found' });
+      return;
+    }
+    sendJson(res, 200, profile);
+    return;
+  }
+  if (req.method === 'PUT') {
+    const body = await readBody(req);
+    const name = profileName(body.name);
+    const age = englishAge(body.age);
+    const favoriteGenres = profileGenres(body.favoriteGenres, body.favoriteGenre);
+    const favoriteIds = profileIds(body.favoriteIds);
+    if (
+      name.length < 2 ||
+      age == null ||
+      !favoriteGenres ||
+      favoriteGenres.length < 1 ||
+      !favoriteIds ||
+      favoriteIds.length !== 5
+    ) {
+      sendJson(res, 400, { error: 'invalid' });
+      return;
+    }
+    if (!(await titlesExist(favoriteIds))) {
+      sendJson(res, 400, { error: 'invalid' });
+      return;
+    }
+    const saved = await authDb.saveProfile(userId, { name, age, favoriteGenres, favoriteIds });
+    sendJson(res, 200, saved);
+    return;
+  }
+  sendJson(res, 405, { error: 'method' });
+}
+
+async function handleAuth(req: CompatRequest, res: CompatResponse, parsed: URL) {
   const pathname = parsed.pathname;
   if (req.method !== 'POST') {
     sendJson(res, 405, { error: 'method' });
     return true;
   }
-  let body;
+  let body: Record<string, unknown>;
   try {
     body = await readBody(req);
   } catch {
@@ -272,7 +368,7 @@ async function handleAuth(req, res, parsed) {
       sendJson(res, 409, { error: 'exists' });
       return true;
     }
-    sendJson(res, 200, tokenPayload(created.id, await authDb.saveRefresh(created.id)));
+    sendJson(res, 200, tokenPayload(String(created.id), await authDb.saveRefresh(String(created.id))));
     return true;
   }
 
@@ -304,7 +400,7 @@ async function handleAuth(req, res, parsed) {
       sendJson(res, 401, { error: 'unauthorized' });
       return true;
     }
-    sendJson(res, 200, tokenPayload(rotated.userId, rotated.token));
+    sendJson(res, 200, tokenPayload(String(rotated.userId), String(rotated.token)));
     return true;
   }
 
@@ -367,14 +463,14 @@ async function handleAuth(req, res, parsed) {
       sendJson(res, 400, { error: 'expired' });
       return true;
     }
-    sendJson(res, 200, tokenPayload(result.userId, await authDb.saveRefresh(result.userId)));
+    sendJson(res, 200, tokenPayload(String(result.userId), await authDb.saveRefresh(String(result.userId))));
     return true;
   }
 
   return false;
 }
 
-async function prepareV2(req, res) {
+async function prepareV2(req: CompatRequest, res: CompatResponse) {
   const host = req.headers.host || 'localhost';
   const parsed = new URL(req.url || '/', `http://${host}`);
   if (!parsed.pathname.startsWith('/api/v2/')) return { done: false };
@@ -387,7 +483,7 @@ async function prepareV2(req, res) {
     try {
       const handled = await handleAuth(req, res, parsed);
       if (handled) return { done: true };
-    } catch (err) {
+    } catch (err: any) {
       sendJson(res, 503, {
         error: 'auth_unavailable',
         detail: err instanceof Error ? err.message : String(err),
@@ -420,7 +516,7 @@ async function prepareV2(req, res) {
   if (parsed.pathname === '/api/v2/progress' || parsed.pathname.startsWith('/api/v2/progress/')) {
     try {
       await handleProgress(req, res, parsed, access.sub);
-    } catch (err) {
+    } catch (err: any) {
       sendJson(res, 503, {
         error: 'progress_unavailable',
         detail: err instanceof Error ? err.message : String(err),
@@ -431,9 +527,20 @@ async function prepareV2(req, res) {
   if (parsed.pathname === '/api/v2/favorites' || parsed.pathname.startsWith('/api/v2/favorites/')) {
     try {
       await handleFavorites(req, res, parsed, access.sub);
-    } catch (err) {
+    } catch (err: any) {
       sendJson(res, 503, {
         error: 'favorites_unavailable',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return { done: true };
+  }
+  if (parsed.pathname === '/api/v2/profile') {
+    try {
+      await handleProfile(req, res, parsed, access.sub);
+    } catch (err: any) {
+      sendJson(res, 503, {
+        error: 'profile_unavailable',
         detail: err instanceof Error ? err.message : String(err),
       });
     }

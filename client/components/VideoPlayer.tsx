@@ -6,7 +6,15 @@ import {
   type AudioTrack,
   type SubtitleTrack,
 } from 'expo-video';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ForwardRefExoticComponent,
+  type RefAttributes,
+} from 'react';
 import {
   ActivityIndicator,
   BackHandler,
@@ -38,6 +46,11 @@ import {
 } from '../lib/player/nativeHlsSubtitles';
 import type { NativeHlsSubtitleTrack } from '../lib/player/nativeHlsSubtitles.type';
 import { videoPlayerOverlayStyles } from './VideoPlayer.style';
+import type { LiftedVideoViewProps, VideoPlayerProps } from './VideoPlayer.type';
+
+const LiftedVideoView = VideoView as unknown as ForwardRefExoticComponent<
+  LiftedVideoViewProps & RefAttributes<VideoView>
+>;
 
 function lockForOrientation(
   orientation: ScreenOrientation.Orientation,
@@ -92,16 +105,6 @@ function nativeAudioAsRemote(tracks: AudioTrack[]): RemoteAudioTrack[] {
 function trackKey(track: { id?: string; language?: string; label?: string; name?: string }) {
   return track.id || `${track.language || ''}:${track.label || track.name || ''}`;
 }
-
-type VideoPlayerProps = {
-  uri: string;
-  initialTime?: number;
-  onFullscreenChange?: (fullscreen: boolean) => void;
-  onProgress?: (progress: { currentTime: number; duration: number }) => void;
-  onNextEpisode?: () => void;
-  nextEpisodeEnabled?: boolean;
-  nextEpisodeLabel?: string;
-};
 
 function needsServerHls(uri: string) {
   if (!isHtml5UnsupportedMediaUrl(uri)) return false;
@@ -853,7 +856,7 @@ export function VideoPlayer({
           contentFit="contain"
         />
       ) : (
-        <VideoView
+        <LiftedVideoView
           ref={viewRef}
           style={styles.video}
           player={player}

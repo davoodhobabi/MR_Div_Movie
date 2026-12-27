@@ -12,6 +12,7 @@ import {
   subscribeSession,
 } from '../lib/auth/session';
 import type { AuthTokens } from '../lib/auth/session.type';
+import { unregisterRegisteredPush } from '../lib/push/session';
 import type { AuthContextValue, AuthStatus } from './AuthContext.type';
 
 export function useAuthState(): AuthContextValue {
@@ -60,6 +61,7 @@ export function useAuthState(): AuthContextValue {
   }, []);
 
   const logout = useCallback(async () => {
+    await unregisterRegisteredPush();
     await clearSession();
   }, []);
 

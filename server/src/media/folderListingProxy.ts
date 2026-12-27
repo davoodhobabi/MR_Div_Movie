@@ -1,3 +1,4 @@
+import type { CompatRequest, CompatResponse } from '../http/http.type.ts';
 import { parseAutoIndexHtml, withTrailingSlash } from './episodeListing.ts';
 import { openCatalogDb } from '../db/catalogDb.ts';
 import { allowedCatalogMediaUrl,
@@ -6,7 +7,7 @@ import { fetchCatalogBytes, fetchCatalogDocument } from './catalogFetch.ts';
 
 const FETCH_TIMEOUT_MS = 120_000;
 
-async function rememberListedEpisodes(folderUrl, html) {
+async function rememberListedEpisodes(folderUrl: string, html: string) {
   try {
     const key = withTrailingSlash(folderUrl);
     const parsed = parseAutoIndexHtml(html, key);
@@ -27,32 +28,32 @@ const RESOLVE_PATH = '/api/media-resolve';
 const RANGE_PATH = '/api/media-range';
 const MAX_RANGE_BYTES = 2_500_000;
 
-function send(res, status, body, contentType) {
+function send(res: CompatResponse, status: number, body: unknown, contentType?: string) {
   res.statusCode = status;
   res.setHeader('Content-Type', contentType || 'text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.end(typeof body === 'string' ? body : String(body ?? ''));
 }
 
-function sendJson(res, status, body) {
+function sendJson(res: CompatResponse, status: number, body: unknown) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(body));
 }
 
-function allowedTarget(raw) {
+function allowedTarget(raw: unknown) {
   return allowedCatalogMediaUrl(raw);
 }
 
-function requestUrl(req) {
+function requestUrl(req: CompatRequest) {
   const raw = req.url || '/';
   if (/^https?:\/\//i.test(raw)) return new URL(raw);
   const host = req.headers.host || 'localhost';
   return new URL(raw, `http://${host}`);
 }
 
-function applyCors(res) {
+function applyCors(res: CompatResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, DELETE, OPTIONS');
   res.setHeader(
@@ -61,7 +62,7 @@ function applyCors(res) {
   );
 }
 
-async function handleFolderListing(req, res, options = {}) {
+async function handleFolderListing(req: CompatRequest, res: CompatResponse, options: Record<string, unknown> = {}) {
   const parsed = requestUrl(req);
   if (
     !options.force &&
@@ -92,13 +93,18 @@ async function handleFolderListing(req, res, options = {}) {
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
   try {
-    const fetched = await fetchCatalogDocument(target, controller.signal);
+    const fetched = (await fetchCatalogDocument(target, controller.signal)) as {
+      body: Buffer;
+      status?: number;
+      contentType?: string;
+    };
     const html = fetched.body.toString('utf8');
+    const fetchedStatus = fetched.status || 0;
     const status =
-      fetched.status >= 400 ? fetched.status : fetched.status > 0 ? fetched.status : 200;
+      fetchedStatus >= 400 ? fetchedStatus : fetchedStatus > 0 ? fetchedStatus : 200;
     send(res, status, html, fetched.contentType || 'text/html; charset=utf-8');
     if (status < 400) await rememberListedEpisodes(target, html);
-  } catch (err) {
+  } catch (err: any) {
     const aborted =
       err instanceof Error &&
       (err.name === 'AbortError' || /aborted|timeout/i.test(err.message));
@@ -114,7 +120,7 @@ async function handleFolderListing(req, res, options = {}) {
   return true;
 }
 
-async function handleMediaResolve(req, res, options = {}) {
+async function handleMediaResolve(req: CompatRequest, res: CompatResponse, options: Record<string, unknown> = {}) {
   const parsed = requestUrl(req);
   if (!options.force && parsed.pathname !== RESOLVE_PATH) return false;
 
@@ -139,7 +145,10 @@ async function handleMediaResolve(req, res, options = {}) {
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
   try {
-    const ranged = await fetchCatalogBytes(target, 0, 0, controller.signal);
+    const ranged = (await fetchCatalogBytes(target, 0, 0, controller.signal)) as {
+      finalUrl?: string;
+      status?: number;
+    };
     const finalUrl = ranged.finalUrl || target;
     if (!/^https:\/\//i.test(finalUrl)) {
       sendJson(res, 502, { error: 'UNKNOWN' });
@@ -163,7 +172,7 @@ async function handleMediaResolve(req, res, options = {}) {
       return true;
     }
     sendJson(res, 200, { url: finalUrl });
-  } catch (err) {
+  } catch (err: any) {
     const aborted =
       err instanceof Error &&
       (err.name === 'AbortError' || /aborted|timeout/i.test(err.message));
@@ -177,7 +186,7 @@ async function handleMediaResolve(req, res, options = {}) {
   return true;
 }
 
-async function handleMediaRange(req, res, options = {}) {
+async function handleMediaRange(req: CompatRequest, res: CompatResponse, options: Record<string, unknown> = {}) {
   const parsed = requestUrl(req);
   if (!options.force && parsed.pathname !== RANGE_PATH) return false;
 
@@ -218,18 +227,27 @@ async function handleMediaRange(req, res, options = {}) {
 
   try {
     const match = /^bytes=(\d+)-(\d+)$/i.exec(range);
-    const ranged = await fetchCatalogBytes(
+    if (!match) {
+      send(res, 400, 'RANGE');
+      return true;
+    }
+    const ranged = (await fetchCatalogBytes(
       target,
       Number(match[1]),
       Number(match[2]),
       controller.signal,
-    );
+    )) as {
+      status?: number;
+      contentType?: string;
+      contentRange?: string;
+      body: Buffer;
+    };
     res.statusCode = ranged.status === 200 ? 200 : 206;
     res.setHeader('Content-Type', ranged.contentType || 'application/octet-stream');
     if (ranged.contentRange) res.setHeader('Content-Range', ranged.contentRange);
     res.setHeader('Cache-Control', 'no-store');
     res.end(ranged.body);
-  } catch (err) {
+  } catch (err: any) {
     const aborted =
       err instanceof Error &&
       (err.name === 'AbortError' || /aborted|timeout/i.test(err.message));

@@ -40,11 +40,27 @@
     "web": {
       "bundler": "metro",
       "output": "single",
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/favicon.png",
+      "name": "MrDiv_Movie",
+      "shortName": "MrDiv_Movie",
+      "lang": "fa",
+      "dir": "rtl",
+      "themeColor": "#07080C",
+      "backgroundColor": "#07080C",
+      "display": "standalone",
+      "startUrl": "/",
+      "orientation": "any"
     },
     "plugins": [
       "expo-router",
       "expo-dev-client",
+      [
+        "expo-notifications",
+        {
+          "color": "#E50914",
+          "defaultChannel": "default"
+        }
+      ],
       [
         "expo-video",
         {

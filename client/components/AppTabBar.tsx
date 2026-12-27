@@ -10,24 +10,7 @@ import { useLayout } from '../lib/layout';
 import { ltrProps, ltrStyle } from '../lib/rtl';
 import { useTvMenuFocus } from '../context/TvMenuFocus';
 import { useIsTv, useTvFocus } from '../lib/tv';
-
-type TabRoute = { key: string; name: string };
-
-type TabBarProps = {
-  state: {
-    index: number;
-    routes: TabRoute[];
-  };
-  navigation: {
-    emit: (event: {
-      type: string;
-      target: string;
-      canPreventDefault?: boolean;
-    }) => { defaultPrevented: boolean };
-    navigate: (name: string) => void;
-  };
-  insets: { top: number; bottom: number; left: number; right: number };
-};
+import type { TabBarProps } from './AppTabBar.type';
 
 const TAB_META: Record<
   string,
@@ -59,8 +42,8 @@ const TAB_META: Record<
   },
   settings: {
     label: strings.tabSettings,
-    icon: 'information-circle-outline',
-    iconOn: 'information-circle',
+    icon: 'settings-outline',
+    iconOn: 'settings',
   },
 };
 

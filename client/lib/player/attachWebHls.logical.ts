@@ -1,6 +1,4 @@
-type HlsFragState = {
-  streamController?: { fragCurrent?: { start?: number } };
-};
+import type { HlsFragState } from './attachWebHls.type';
 
 export function unexpectedPlaybackReset(
   previous: number,

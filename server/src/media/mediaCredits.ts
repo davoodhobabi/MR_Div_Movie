@@ -1,3 +1,4 @@
+import type { CompatRequest, CompatResponse } from '../http/http.type.ts';
 import { runCaptured } from '../proc/proc.logical.ts';
 import { allowedTarget, getFfmpegPath, USER_AGENT } from './mediaStream.ts';
 
@@ -8,28 +9,28 @@ const MIN_GAP_SECONDS = 12;
 
 const cache = new Map();
 
-function requestUrl(req) {
+function requestUrl(req: CompatRequest) {
   const raw = req.url || '/';
   if (/^https?:\/\//i.test(raw)) return new URL(raw);
   const host = req.headers.host || 'localhost';
   return new URL(raw, `http://${host}`);
 }
 
-function sendJson(res, status, body) {
+function sendJson(res: CompatResponse, status: number, body: unknown) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(body));
 }
 
-function parseClock(raw) {
+function parseClock(raw: unknown) {
   const match = String(raw).trim().match(/^(\d+):(\d+):(\d+(?:\.\d+)?)$/);
   if (!match) return null;
   const value = Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
   return Number.isFinite(value) ? value : null;
 }
 
-function parseChapters(stdout) {
+function parseChapters(stdout: string) {
   const chapters = [];
   for (const block of String(stdout).split(/\n(?=\[CHAPTER\])/)) {
     if (!block.includes('[CHAPTER]')) continue;
@@ -46,7 +47,7 @@ function parseChapters(stdout) {
   return chapters;
 }
 
-function parseSubtitleEnds(stderr) {
+function parseSubtitleEnds(stderr: string) {
   const lines = String(stderr).split('\n');
   const subs = [];
   for (let i = 0; i < lines.length; i += 1) {
@@ -65,8 +66,8 @@ function parseSubtitleEnds(stderr) {
   return subs;
 }
 
-function creditsFromProbe(stderr, stdout) {
-  const named = parseChapters(stdout).find((chapter) => CREDIT_TITLE.test(chapter.title));
+function creditsFromProbe(stderr: string, stdout: string) {
+  const named = parseChapters(stdout).find((chapter: any) => CREDIT_TITLE.test(chapter.title));
   if (named && named.seconds > 20) {
     return { creditsAt: named.seconds, source: 'chapter' };
   }
@@ -74,13 +75,13 @@ function creditsFromProbe(stderr, stdout) {
     (String(stderr).match(/Duration:\s*(\d+:\d+:\d+(?:\.\d+)?)/) || [])[1] || '',
   );
   const subs = parseSubtitleEnds(stderr);
-  const chosen = subs.find((track) => PERSIAN_LANG.test(track.lang)) || subs[0];
+  const chosen = subs.find((track: any) => PERSIAN_LANG.test(track.lang)) || subs[0];
   if (!chosen || videoEnd == null) return { creditsAt: null, source: null };
   if (videoEnd - chosen.duration < MIN_GAP_SECONDS) return { creditsAt: null, source: null };
   return { creditsAt: chosen.duration, source: 'subtitle' };
 }
 
-function probeCredits(url) {
+function probeCredits(url: string) {
   const hit = cache.get(url);
   if (hit) return hit;
   const pending = (async () => {
@@ -100,7 +101,7 @@ function probeCredits(url) {
   return pending;
 }
 
-async function handleMediaCredits(req, res) {
+async function handleMediaCredits(req: CompatRequest, res: CompatResponse) {
   const parsed = requestUrl(req);
   if (parsed.pathname !== CREDITS_PATH) return false;
   if (req.method === 'OPTIONS') {

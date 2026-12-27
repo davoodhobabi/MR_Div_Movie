@@ -7,6 +7,7 @@
     "start": "bun src/index.ts",
     "dev": "bun --watch src/index.ts",
     "check": "bun src/jobs/checkLocal.ts",
+    "check:server": "bun src/jobs/runChecks.ts",
     "db:migrate": "bun src/jobs/migrate.ts",
     "db:status": "bun src/jobs/migrate.ts --status",
     "db:copy-sqlite": "bun src/jobs/copySqliteToMysql.ts",
@@ -19,14 +20,13 @@
     "catalog:remote:version": "node scripts/remote-catalog.cjs version",
     "host:remote:npm": "node scripts/remote-catalog.cjs npm-install",
     "host:ffmpeg": "node scripts/ensure-host-ffmpeg.cjs",
+    "host:bun": "node scripts/ensure-bun.cjs",
     "setup:ssh": "node scripts/setup-ssh-once.cjs",
     "deploy": "node scripts/deploy-site.cjs",
     "deploy:site": "node scripts/deploy-site.cjs",
-    "deploy:dry": "node scripts/deploy-site.cjs --dry-run --skip-ffmpeg --skip-export",
-    "deploy:web": "node scripts/deploy-web-ftp.cjs",
-    "deploy:web:skip-export": "node scripts/deploy-web-ftp.cjs --skip-export",
-    "deploy:host": "node scripts/ensure-host-ffmpeg.cjs && node scripts/deploy-host-ftp.cjs",
-    "deploy:host-deps": "node scripts/ftp-upload-host-deps.cjs"
+    "deploy:dry": "node scripts/deploy-site.cjs --dry-run --skip-ffmpeg --skip-bun --skip-export",
+    "deploy:web": "node scripts/deploy-site.cjs",
+    "deploy:web:skip-export": "node scripts/deploy-site.cjs --skip-export"
   },
   "devDependencies": {
     "@types/bun": "latest",

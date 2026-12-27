@@ -1,23 +1,3 @@
-/**
- * Full cPanel deploy for movie.mr-div.ir.
- *
- * One command does everything needed for a successful live update:
- *   1. Sync host Node handlers from lib/catalog
- *   2. Ensure linux ffmpeg binary in host/vendor (optional)
- *   3. Ensure stable APKs in public/downloads (android.apk + android-tv.apk)
- *   4. Expo web export → dist/
- *   5. FTP: SPA bundle, static assets, downloads/*.apk, host Node files, restart.txt
- *   6. Verify homepage entry hash, Clarity, health, download endpoints
- *
- * Usage:
- *   node scripts/deploy-site.cjs
- *   node scripts/deploy-site.cjs --skip-export
- *   node scripts/deploy-site.cjs --skip-apks
- *   node scripts/deploy-site.cjs --skip-ffmpeg
- *   node scripts/deploy-site.cjs --skip-verify
- *
- * Needs .deploy-ftp.json (see .deploy-ftp.example.json).
- */
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -32,40 +12,43 @@ const args = new Set(process.argv.slice(2));
 const skipExport = args.has('--skip-export');
 const skipApks = args.has('--skip-apks');
 const skipFfmpeg = args.has('--skip-ffmpeg');
+const skipBun = args.has('--skip-bun');
 const skipVerify = args.has('--skip-verify');
 const dryRun = args.has('--dry-run');
 
-const HOST_NODE_FILES = [
-  'server.js',
-  'package.json',
-  'mkvSubtitles.js',
-  'mediaStream.cjs',
-  'mediaHls.cjs',
-  'mediaCredits.cjs',
-  'folderListingProxy.cjs',
-  'imdbPoster.cjs',
-  'tmdbImage.cjs',
-  'profileImage.cjs',
-  'catalogDb.cjs',
-  'catalogApi.cjs',
-  'personApi.cjs',
-  'parseArchive.cjs',
-  'update-catalog.cjs',
-  'posterUrls.cjs',
-  'catalogSchedule.cjs',
+const OLD_REMOTE_FILES = [
+  'adminApi.cjs',
   'authDb.cjs',
   'authTokens.cjs',
-  'v2Api.cjs',
+  'catalogApi.cjs',
+  'catalogDb.cjs',
+  'catalogFetch.cjs',
+  'catalogMediaHosts.cjs',
+  'catalogSchedule.cjs',
   'crawlEpisodes.cjs',
   'episodeListing.cjs',
   'fill-fresh.cjs',
-  'persianEnrich.cjs',
+  'folderListingProxy.cjs',
+  'imdbPoster.cjs',
+  'mediaCredits.cjs',
+  'mediaHls.cjs',
+  'mediaStream.cjs',
+  'mkvSubtitles.js',
   'mysqlDb.cjs',
   'mysqlWorker.cjs',
+  'package-lock.json',
+  'parseArchive.cjs',
+  'persianEnrich.cjs',
+  'personApi.cjs',
+  'posterUrls.cjs',
+  'profileImage.cjs',
+  'pushApi.cjs',
+  'pushStore.cjs',
   'sqlDialect.cjs',
-  'catalogMediaHosts.cjs',
-  'episodeListing.cjs',
-  'catalogFetch.cjs',
+  'supportApi.cjs',
+  'tmdbImage.cjs',
+  'update-catalog.cjs',
+  'v2Api.cjs',
 ];
 
 function die(message, code = 1) {
@@ -103,26 +86,6 @@ function run(command, commandArgs, options = {}) {
   }
 }
 
-function syncHostSources() {
-  const pairs = [
-    ['lib/catalog/mediaStream.cjs', 'host/mediaStream.cjs'],
-    ['lib/catalog/mediaHls.cjs', 'host/mediaHls.cjs'],
-    ['lib/catalog/folderListingProxy.cjs', 'host/folderListingProxy.cjs'],
-    ['lib/catalog/imdbPoster.cjs', 'host/imdbPoster.cjs'],
-    ['lib/catalog/tmdbImage.cjs', 'host/tmdbImage.cjs'],
-    ['lib/catalog/profileImage.cjs', 'host/profileImage.cjs'],
-    ['lib/catalog/catalogFetch.cjs', 'host/catalogFetch.cjs'],
-    ['lib/catalog/catalogMediaHosts.cjs', 'host/catalogMediaHosts.cjs'],
-  ];
-  for (const [from, to] of pairs) {
-    const src = path.join(ROOT, from);
-    const dst = path.join(ROOT, to);
-    if (!fs.existsSync(src)) continue;
-    fs.copyFileSync(src, dst);
-    console.log('sync', from, '→', to);
-  }
-}
-
 function releaseRank(name) {
   const code = name.match(/-vc(\d+)/);
   if (code) return Number(code[1]);
@@ -153,11 +116,10 @@ function latestMatching(dir, re) {
 function ensureSiteApks() {
   const publicDownloads = path.join(CLIENT_ROOT, 'public', 'downloads');
   fs.mkdirSync(publicDownloads, { recursive: true });
-
   const built =
-    (fs.existsSync(path.join(CLIENT_ROOT, 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'))
+    fs.existsSync(path.join(CLIENT_ROOT, 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'))
       ? path.join(CLIENT_ROOT, 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk')
-      : null);
+      : null;
   const phone =
     latestMatching(path.join(CLIENT_ROOT, 'releases', 'android'), /MrDiv_Movie-.*-phone\.apk$/) ||
     latestMatching(path.join(CLIENT_ROOT, 'releases', 'android'), /MrDiv_Movie-.*\.apk$/) ||
@@ -166,12 +128,10 @@ function ensureSiteApks() {
     latestMatching(path.join(CLIENT_ROOT, 'releases', 'tv'), /MrDiv_Movie-.*-tv\.apk$/) ||
     latestMatching(path.join(CLIENT_ROOT, 'releases', 'tv'), /MrDiv_Movie-.*-android-tv\.apk$/) ||
     phone;
-
   const mapping = [
     ['android.apk', phone || tv],
     ['android-tv.apk', tv],
   ];
-
   for (const [name, source] of mapping) {
     if (!source) {
       die(`Missing ${name}. Build first (./scripts/release-apk.sh) or pass --skip-apks.`);
@@ -179,20 +139,25 @@ function ensureSiteApks() {
     fs.copyFileSync(source, path.join(publicDownloads, name));
     console.log('apk', name, '←', path.relative(ROOT, source));
   }
-
-  const distDownloads = path.join(ROOT, 'host', 'dist', 'downloads');
-  const hostDownloads = path.join(ROOT, 'host', 'downloads');
-  fs.mkdirSync(distDownloads, { recursive: true });
-  fs.mkdirSync(hostDownloads, { recursive: true });
-  for (const name of ['android.apk', 'android-tv.apk']) {
-    const src = path.join(publicDownloads, name);
-    fs.copyFileSync(src, path.join(distDownloads, name));
-    fs.copyFileSync(src, path.join(hostDownloads, name));
-  }
 }
 
-function ensureFfmpeg() {
-  run('node', ['scripts/ensure-host-ffmpeg.cjs']);
+function writeProductionPackage() {
+  const dest = path.join(ROOT, 'tmp', 'package.json');
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(
+    dest,
+    `${JSON.stringify(
+      {
+        name: 'dmovie-api',
+        private: true,
+        main: 'server.js',
+        scripts: { start: 'bun src/index.ts' },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  return dest;
 }
 
 function readBundleMeta() {
@@ -221,10 +186,22 @@ function readBundleMeta() {
   };
 }
 
-function collectUploadFiles(entryName) {
+function walkFiles(dir, onFile) {
+  if (!fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkFiles(full, onFile);
+      continue;
+    }
+    if (entry.name === '.DS_Store') continue;
+    onFile(full);
+  }
+}
+
+function collectUploadFiles(entryName, packagePath) {
   const files = [];
   const seen = new Set();
-
   const add = (local, remote) => {
     if (!fs.existsSync(local) || !fs.statSync(local).isFile()) return;
     if (seen.has(remote)) return;
@@ -236,32 +213,26 @@ function collectUploadFiles(entryName) {
     });
   };
 
-  const walkDist = (dir) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walkDist(full);
-        continue;
-      }
-      if (entry.name === '.DS_Store') continue;
-      if (entry.name === 'index.html') continue;
-      if (entry.name === entryName) continue;
-      if (skipApks && entry.name.endsWith('.apk')) continue;
-      const rel = path.relative(path.join(CLIENT_ROOT, 'dist'), full).split(path.sep).join('/');
-      add(full, `dist/${rel}`);
-    }
-  };
+  walkFiles(path.join(CLIENT_ROOT, 'dist'), (full) => {
+    const rel = path.relative(path.join(CLIENT_ROOT, 'dist'), full).split(path.sep).join('/');
+    if (rel === 'index.html' || rel.endsWith(`/${entryName}`) || path.basename(full) === entryName) return;
+    if (skipApks && full.endsWith('.apk')) return;
+    add(full, `dist/${rel}`);
+  });
 
-  walkDist(path.join(CLIENT_ROOT, 'dist'));
+  walkFiles(path.join(ROOT, 'src'), (full) => {
+    const rel = path.relative(ROOT, full).split(path.sep).join('/');
+    add(full, rel);
+  });
 
-  for (const name of HOST_NODE_FILES) {
-    add(path.join(ROOT, 'host', name), name);
-  }
+  add(path.join(ROOT, 'passenger.cjs'), 'server.js');
+  add(packagePath, 'package.json');
+  add(path.join(ROOT, 'tsconfig.json'), 'tsconfig.json');
 
-  const ffmpeg = path.join(ROOT, 'host', 'vendor', 'ffmpeg');
-  if (!skipFfmpeg && fs.existsSync(ffmpeg)) {
-    add(ffmpeg, 'vendor/ffmpeg');
-  }
+  const ffmpeg = path.join(ROOT, 'vendor', 'ffmpeg');
+  if (!skipFfmpeg && fs.existsSync(ffmpeg)) add(ffmpeg, 'vendor/ffmpeg');
+  const bun = path.join(ROOT, 'vendor', 'bun');
+  if (!skipBun && fs.existsSync(bun)) add(bun, 'vendor/bun');
 
   return files.sort((a, b) => a.size - b.size);
 }
@@ -280,6 +251,7 @@ bundle = Path(meta["bundlePath"])
 total = int(meta["size"])
 html = Path(meta["htmlPath"]).read_bytes()
 files = meta.get("files") or []
+old_files = meta.get("oldFiles") or []
 
 def connect():
     ftp = FTP()
@@ -317,7 +289,17 @@ def put_file(ftp, local_path, remote_rel, size):
         current = ftp.size(filename)
     except Exception:
         current = None
-    if current == size:
+    always_put = filename in {
+        "server.js",
+        "package.json",
+        "sw.js",
+        "manifest.json",
+        "version.json",
+        "index.html",
+        "bun",
+        "ffmpeg",
+    } or remote_rel.startswith("src/")
+    if current == size and not always_put:
         print("skip", remote_rel, size, flush=True)
         return ftp
     if current is not None and current != size:
@@ -337,6 +319,12 @@ def put_file(ftp, local_path, remote_rel, size):
     print("put", remote_rel, remote, flush=True)
     if remote != size:
         raise RuntimeError(f"size mismatch {remote_rel}: remote={remote} local={size}")
+    if filename in {"bun", "ffmpeg"}:
+        try:
+            ftp.sendcmd(f"SITE CHMOD 755 {filename}")
+            print("chmod", remote_rel, flush=True)
+        except Exception as err:
+            print("chmod-fail", remote_rel, err, flush=True)
     return ftp
 
 last = None
@@ -352,12 +340,6 @@ for attempt in range(1, 8):
             if item.startswith("entry-") and item.endswith(".js") and item != name:
                 ftp.delete(item)
                 print("deleted", item, flush=True)
-            if item.startswith(".pureftpd"):
-                try:
-                    ftp.delete(item)
-                    print("deleted", item, flush=True)
-                except Exception:
-                    pass
 
         try:
             existing = ftp.size(name)
@@ -390,7 +372,6 @@ for attempt in range(1, 8):
             local_path = Path(item["local"])
             remote_rel = item["remote"]
             size = int(item["size"])
-            # Reconnect before each large payload — Pure-FTPd / BitNinja drop long sessions.
             if size > 2 * 1024 * 1024:
                 try:
                     ftp.quit()
@@ -402,45 +383,18 @@ for attempt in range(1, 8):
                 ftp = connect()
             ftp = put_file(ftp, local_path, remote_rel, size)
 
+        ensure_cwd(ftp, "")
+        for old in old_files:
+            try:
+                ftp.delete(old)
+                print("deleted-old", old, flush=True)
+            except Exception:
+                pass
+
         ensure_cwd(ftp, "tmp")
         stamp = str(int(time.time())).encode()
         ftp.storbinary("STOR restart.txt", BytesIO(stamp))
         print("restart touched", flush=True)
-
-        def sqlite_base(name):
-            return name.replace("\\\\", "/").rstrip("/").split("/")[-1]
-
-        def is_sqlite_name(name):
-            base = sqlite_base(name)
-            if base in (".", "..", ""):
-                return False
-            return ".sqlite" in base.lower() or base == "migrate-sqlite-to-mysql.cjs"
-
-        def delete_sqlite(directory):
-            try:
-                ftp.cwd(directory)
-            except Exception as err:
-                print("skip-dir", directory, err, flush=True)
-                return
-            try:
-                names = ftp.nlst()
-            except Exception as err:
-                print("skip-list", directory, err, flush=True)
-                return
-            for raw in names:
-                base = sqlite_base(raw)
-                if not is_sqlite_name(base):
-                    continue
-                try:
-                    ftp.delete(base)
-                    print("delete", directory.rstrip("/") + "/" + base, flush=True)
-                except Exception as err:
-                    print("delete-fail", base, err, flush=True)
-
-        parts = [p for p in root.strip("/").split("/") if p]
-        private_dir = "/private" if len(parts) <= 1 else "/" + "/".join(parts[:-1]) + "/private"
-        delete_sqlite(root)
-        delete_sqlite(private_dir)
 
         ftp.quit()
         print("ftp done", flush=True)
@@ -450,23 +404,13 @@ for attempt in range(1, 8):
         print("fail", type(err).__name__, err, flush=True)
         time.sleep(min(30, 2 * attempt))
 else:
-    raise SystemExit(
-        f"all FTP attempts failed: {last}\\n"
-        "If you see EOFError with an empty FTP banner, BitNinja is blocking this IP — "
-        "whitelist it in cPanel / BitNinja, then re-run."
-    )
+    raise SystemExit(f"all FTP attempts failed: {last}")
 `;
 
 function ftpUpload(cfg, meta, files) {
   console.log(
     `==> FTP ${cfg.user}@${cfg.host}:${cfg.port}${cfg.remoteDir} → ${meta.name} (${meta.size} bytes), ${files.length} extras`,
   );
-  for (const file of files) {
-    console.log(
-      `   - ${file.remote} (${Math.round(file.size / 1024)} KB)`,
-    );
-  }
-
   const result = spawnSync(
     'python3',
     [
@@ -479,6 +423,7 @@ function ftpUpload(cfg, meta, files) {
         bundlePath: meta.bundlePath,
         size: meta.size,
         files,
+        oldFiles: OLD_REMOTE_FILES,
       }),
     ],
     {
@@ -489,9 +434,7 @@ function ftpUpload(cfg, meta, files) {
   );
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.stderr) process.stderr.write(result.stderr);
-  if (result.status !== 0) {
-    process.exit(result.status || 1);
-  }
+  if (result.status !== 0) process.exit(result.status || 1);
 }
 
 function curl(args) {
@@ -503,132 +446,93 @@ function curl(args) {
 
 function verify(meta, apkSizes) {
   console.log(`==> verify ${SITE_ORIGIN}/`);
-
   const home = curl([SITE_ORIGIN + '/']);
-  if (home.status !== 0 || !home.stdout) {
-    die('Homepage verify failed (curl).');
-  }
+  if (home.status !== 0 || !home.stdout) die('Homepage verify failed (curl).');
   const live = home.stdout.match(/entry-[a-f0-9]+\.js/);
   const clarity = home.stdout.includes(CLARITY_ID);
   console.log('live entry', live ? live[0] : '(missing)');
-  console.log('clarity', clarity ? CLARITY_ID : '(missing)');
   if (!live || live[0] !== meta.name) {
     die(`Homepage still points at ${live ? live[0] : 'missing'}; expected ${meta.name}`);
   }
-  if (!clarity) {
-    die('Homepage lost Clarity id.');
-  }
+  if (!clarity) die('Homepage lost Clarity id.');
 
   const health = curl([SITE_ORIGIN + '/health']);
-  if (health.status !== 0 || !health.stdout) {
-    die('Health endpoint unreachable.');
-  }
+  if (health.status !== 0 || !health.stdout) die('Health endpoint unreachable.');
   console.log('health', health.stdout.trim().slice(0, 280));
   try {
     const parsed = JSON.parse(health.stdout);
-    if (parsed.mysql && parsed.mysql.ok === false) {
-      die(
-        `MySQL unhealthy on host: ${parsed.mysql.detail || 'unknown'}. ` +
-          'On cPanel: Run NPM Install in the Node app, check MYSQL_* env, then restart.',
-      );
+    if (parsed.service !== 'dmovie-api') {
+      die(`Health is not the Bun API: ${parsed.service || 'unknown'}`);
     }
-  } catch {
-    /* older host without mysql field */
+    if (parsed.mysql && parsed.mysql.ok === false) {
+      die(`MySQL unhealthy on host: ${parsed.mysql.detail || 'unknown'}`);
+    }
+  } catch (err) {
+    if (err instanceof SyntaxError) die('Health returned non-JSON');
+    throw err;
   }
 
   const catalog = curl([SITE_ORIGIN + '/api/catalog/version']);
   if (catalog.status !== 0 || !catalog.stdout || catalog.stdout.trim() === 'UNKNOWN') {
     die('Catalog API unhealthy (/api/catalog/version).');
   }
-  try {
-    JSON.parse(catalog.stdout);
-    console.log('catalog', catalog.stdout.trim().slice(0, 120));
-  } catch {
-    die(`Catalog API returned non-JSON: ${catalog.stdout.trim().slice(0, 80)}`);
-  }
+  JSON.parse(catalog.stdout);
+  console.log('catalog', catalog.stdout.trim().slice(0, 120));
 
   for (const [route, size] of Object.entries(apkSizes)) {
     if (!size) continue;
-    const url = SITE_ORIGIN + route;
-    const head = curl(['-I', '-L', url]);
+    const head = curl(['-I', '-L', SITE_ORIGIN + route]);
     const body = `${head.stdout || ''}\n${head.stderr || ''}`;
     const lengthMatch = body.match(/content-length:\s*(\d+)/i);
     const statusMatch = body.match(/HTTP\/[\d.]+\s+(\d+)/i);
     const status = statusMatch ? Number(statusMatch[1]) : null;
     const length = lengthMatch ? Number(lengthMatch[1]) : null;
     console.log('download', route, 'status', status, 'length', length, 'expected', size);
-    if (status && status >= 400) {
-      die(`Download ${route} returned HTTP ${status}`);
-    }
+    if (status && status >= 400) die(`Download ${route} returned HTTP ${status}`);
     if (length != null && length !== size) {
       die(`Download ${route} size mismatch: live=${length} local=${size}`);
     }
   }
-
   console.log('verify ok');
-}
-
-function syncClientDistToHost() {
-  const dist = path.join(CLIENT_ROOT, 'dist');
-  const dest = path.join(ROOT, 'host', 'dist');
-  if (!fs.existsSync(path.join(dist, 'index.html'))) {
-    die('client/dist/index.html missing');
-  }
-  fs.mkdirSync(dest, { recursive: true });
-  fs.cpSync(dist, dest, { recursive: true });
-  console.log('sync client/dist → host/dist');
 }
 
 function main() {
   console.log(dryRun ? '==> deploy-site dry-run' : '==> deploy-site');
   const cfg = dryRun ? null : loadConfig();
 
-  console.log('==> sync host sources');
-  syncHostSources();
-
   if (!skipFfmpeg) {
-    console.log('==> ensure host ffmpeg');
-    ensureFfmpeg();
-  } else {
-    console.log('==> skip ffmpeg');
+    console.log('==> ensure ffmpeg');
+    run('node', ['scripts/ensure-host-ffmpeg.cjs']);
   }
-
+  if (!skipBun) {
+    console.log('==> ensure bun');
+    run('node', ['scripts/ensure-bun.cjs']);
+  }
   if (!skipApks) {
     console.log('==> ensure site APKs');
     ensureSiteApks();
-  } else {
-    console.log('==> skip APKs');
   }
-
   if (!skipExport) {
     console.log('==> expo export -p web');
     run('npx', ['expo', 'export', '-p', 'web'], { cwd: CLIENT_ROOT });
-  } else {
-    console.log('==> skip export (using existing dist/)');
+    run('node', ['scripts/write-web-version.cjs'], { cwd: CLIENT_ROOT });
   }
-
-  // Expo copies public/ into dist/; refresh APKs into dist/downloads after export too.
   if (!skipApks) {
     const distDownloads = path.join(CLIENT_ROOT, 'dist', 'downloads');
     fs.mkdirSync(distDownloads, { recursive: true });
     for (const name of ['android.apk', 'android-tv.apk']) {
       const src = path.join(CLIENT_ROOT, 'public', 'downloads', name);
-      if (fs.existsSync(src)) {
-        fs.copyFileSync(src, path.join(distDownloads, name));
-      }
+      if (fs.existsSync(src)) fs.copyFileSync(src, path.join(distDownloads, name));
     }
   }
 
   const meta = readBundleMeta();
-  syncClientDistToHost();
-  const files = collectUploadFiles(meta.name);
+  const packagePath = writeProductionPackage();
+  const files = collectUploadFiles(meta.name, packagePath);
+  if (!fs.existsSync(path.join(ROOT, 'passenger.cjs'))) die('Missing passenger.cjs');
+  if (!skipBun && !fs.existsSync(path.join(ROOT, 'vendor', 'bun'))) die('Missing vendor/bun');
   if (dryRun) {
     console.log(`==> dry-run ${files.length} upload files, bundle ${meta.name}`);
-    for (const file of files) {
-      console.log(`   - ${file.remote} (${Math.round(file.size / 1024)} KB)`);
-    }
-    const missing = HOST_NODE_FILES.filter((name) => !fs.existsSync(path.join(ROOT, 'host', name)));
-    if (missing.length) die(`Missing host files: ${missing.join(', ')}`);
     console.log('dry-run ok');
     return;
   }
@@ -646,10 +550,7 @@ function main() {
       }
     }
     verify(meta, apkSizes);
-  } else {
-    console.log('==> skip verify');
   }
-
   console.log('deploy ok — site is live');
 }
 

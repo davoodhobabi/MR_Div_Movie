@@ -85,6 +85,8 @@ export function useLoginGate(): LoginGateState {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [confirmVisible, setConfirmVisible] = useState(false);
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const [pairCode, setPairCode] = useState('');
@@ -184,6 +186,8 @@ export function useLoginGate(): LoginGateState {
     email,
     password,
     confirm,
+    passwordVisible,
+    confirmVisible,
     error,
     sending,
     pairUrl,
@@ -208,6 +212,8 @@ export function useLoginGate(): LoginGateState {
       setError('');
       setConfirm(value);
     },
+    togglePasswordVisible: () => setPasswordVisible((value) => !value),
+    toggleConfirmVisible: () => setConfirmVisible((value) => !value),
     submit,
     showRegister: () => {
       setMode('register');

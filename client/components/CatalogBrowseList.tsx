@@ -27,10 +27,12 @@ import {
   yearFilterOptions,
 } from './CatalogBrowseList.logical';
 import { browseFilterStyles } from './CatalogBrowseList.style';
+import type { BrowseState } from './CatalogBrowseList.type';
 import { useLayout } from '../lib/layout';
 import { useFloatingTabBarPadding } from '../lib/tabBarInset';
 import { Glass } from './Glass';
 import { HomeTitleCard } from './HomeTitleCard';
+import { NotificationBell } from './NotificationBell';
 import { SearchBar } from './SearchBar';
 
 import type { CatalogBrowseSource } from './CatalogBrowseList.type';
@@ -298,7 +300,10 @@ export function CatalogBrowseList({
     <View style={styles.root}>
       <View style={[styles.header, { paddingHorizontal: gutter }]}>
         <Text style={styles.title}>{title}</Text>
-        <Text style={styles.count}>{countLabel}</Text>
+        <View style={styles.headerEnd}>
+          <Text style={styles.count}>{countLabel}</Text>
+          <NotificationBell />
+        </View>
       </View>
       {searchable ? (
         <View
@@ -506,16 +511,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  headerEnd: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    flexShrink: 1,
   },
   title: {
     color: colors.text,
     fontSize: 22,
     fontFamily: fonts.bold,
+    flexShrink: 0,
   },
   count: {
     color: colors.textMuted,
     fontSize: 13,
     fontFamily: fonts.regular,
+    flexShrink: 1,
   },
   searchWrap: {
     position: 'relative',

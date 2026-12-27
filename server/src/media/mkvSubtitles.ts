@@ -45,10 +45,10 @@ const ID = {
 };
 const TRACK_SUBTITLE = 0x11;
 class Bytes {
-    data;
-    pos;
-    end;
-    constructor(data, pos = 0, end = data.length) {
+    data: Uint8Array;
+    pos: number;
+    end: number;
+    constructor(data: Uint8Array, pos: number = 0, end: number = data.length) {
         this.data = data;
         this.pos = pos;
         this.end = end;
@@ -57,7 +57,7 @@ class Bytes {
         return this.end - this.pos;
     }
 }
-function vintLength(first) {
+function vintLength(first: number) {
     if (first === 0)
         throw new Error('invalid vint');
     let mask = 0x80;
@@ -68,7 +68,7 @@ function vintLength(first) {
     }
     return length;
 }
-function readVint(data, pos) {
+function readVint(data: Uint8Array, pos: number) {
     const first = data[pos] ?? 0;
     const length = vintLength(first);
     let value = length === 8 ? 0 : first & (0xff >> length);
@@ -76,14 +76,14 @@ function readVint(data, pos) {
         value = value * 256 + (data[pos + i] ?? 0);
     return { value, length };
 }
-function readId(data, pos) {
+function readId(data: Uint8Array, pos: number) {
     const length = vintLength(data[pos] ?? 0);
     let id = 0;
     for (let i = 0; i < length; i++)
         id = id * 256 + (data[pos + i] ?? 0);
     return { id, length };
 }
-function readElement(buf) {
+function readElement(buf: Bytes) {
     if (buf.remaining() < 2)
         return null;
     try {
@@ -99,17 +99,17 @@ function readElement(buf) {
         return null;
     }
 }
-let rewriteRequestUrl = (url) => url;
-let rangeFetcher = null;
+let rewriteRequestUrl = (url: string) => url;
+let rangeFetcher: ((url: string, start: number, length: number, signal?: AbortSignal) => Promise<Uint8Array>) | null = null;
 
-function setMkvRequestUrlRewriter(fn) {
+function setMkvRequestUrlRewriter(fn: (...args: any[]) => any) {
     rewriteRequestUrl = fn;
 }
 
-function setMkvRangeFetcher(fn) {
+function setMkvRangeFetcher(fn: (...args: any[]) => any) {
     rangeFetcher = fn;
 }
-async function fetchRange(url, start, length, signal) {
+async function fetchRange(url: string, start: number, length: number, signal: AbortSignal | undefined) {
     if (rangeFetcher) {
         return rangeFetcher(url, start, length, signal);
     }
@@ -124,7 +124,7 @@ async function fetchRange(url, start, length, signal) {
     }
     return new Uint8Array(await response.arrayBuffer());
 }
-async function mapPool(items, limit, fn) {
+async function mapPool(items: unknown[], limit: number, fn: (...args: any[]) => any) {
     const out = new Array(items.length);
     let cursor = 0;
     async function worker() {
@@ -138,10 +138,10 @@ async function mapPool(items, limit, fn) {
     await Promise.all(Array.from({ length: n }, () => worker()));
     return out;
 }
-function decodeText(bytes) {
+function decodeText(bytes: Uint8Array) {
     return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
 }
-function parseTracks(payload) {
+function parseTracks(payload: Uint8Array) {
     const buf = new Bytes(payload);
     const tracks = [];
     while (buf.remaining() > 2) {
@@ -184,13 +184,13 @@ function parseTracks(payload) {
     }
     return tracks;
 }
-function readUint(bytes) {
+function readUint(bytes: Uint8Array) {
     let value = 0;
     for (const b of bytes)
         value = value * 256 + b;
     return value;
 }
-function parseSeekHead(payload) {
+function parseSeekHead(payload: Uint8Array) {
     const buf = new Bytes(payload);
     const seeks = new Map();
     while (buf.remaining() > 2) {
@@ -219,7 +219,7 @@ function parseSeekHead(payload) {
     }
     return seeks;
 }
-function parseInfoScale(payload) {
+function parseInfoScale(payload: Uint8Array) {
     const buf = new Bytes(payload);
     while (buf.remaining() > 2) {
         const el = readElement(buf);
@@ -232,7 +232,7 @@ function parseInfoScale(payload) {
     }
     return 1_000_000;
 }
-function parseCues(payload, wanted) {
+function parseCues(payload: Uint8Array, wanted: unknown) {
     const buf = new Bytes(payload);
     const cues = [];
     while (buf.remaining() > 2) {
@@ -272,7 +272,7 @@ function parseCues(payload, wanted) {
                             duration = readUint(blob);
                         pos.pos = field.payload + field.size;
                     }
-                    if (wanted.has(track) && relative >= 0) {
+                    if ((wanted as Set<number>).has(track) && relative >= 0) {
                         cues.push({ track, time, cluster, relative, duration });
                     }
                 }
@@ -283,7 +283,7 @@ function parseCues(payload, wanted) {
     }
     return cues;
 }
-function findElementStart(window, ids) {
+function findElementStart(window: Uint8Array, ids: number[]) {
     const max = Math.min(64, window.length - 2);
     for (let i = 0; i <= max; i++) {
         try {
@@ -296,7 +296,7 @@ function findElementStart(window, ids) {
     }
     return -1;
 }
-function readBlockPayload(data, pos, end) {
+function readBlockPayload(data: Uint8Array, pos: number, end: number) {
     const { value: track, length } = readVint(data, pos);
     const flags = data[pos + length + 2] ?? 0;
     const lacing = (flags & 0x06) >> 1;
@@ -304,7 +304,7 @@ function readBlockPayload(data, pos, end) {
         return { track, text: new Uint8Array() };
     return { track, text: data.subarray(pos + length + 3, end) };
 }
-function parseBlockGroup(window, expectedTrack) {
+function parseBlockGroup(window: Uint8Array, expectedTrack: number) {
     const offset = findElementStart(window, [ID.BlockGroup, ID.SimpleBlock]);
     if (offset < 0)
         return null;
@@ -347,14 +347,14 @@ function parseBlockGroup(window, expectedTrack) {
         return null;
     return { text, duration };
 }
-function stripAss(text) {
+function stripAss(text: string) {
     const comma = text.split(',');
     const body = comma.length >= 9 ? comma.slice(8).join(',') : text;
     return body.replace(/\{[^}]*\}/g, '').replace(/\\[nNh]/gi, '\n');
 }
 const BRAND_SITE = 'https://movie.mr-div.ir';
 
-function rewriteBrandText(text) {
+function rewriteBrandText(text: string) {
     return String(text)
         .replace(
         /(?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me|instagram\.com|rubika\.ir|eitaa\.com|splus\.ir|ble\.ir|daramet\.com)\/[^\s)\]]*donya[\s._-]*ye[\s._-]*serial[^\s)\]]*/gi,
@@ -368,7 +368,7 @@ function rewriteBrandText(text) {
         .replace(/دن[یي]ا[یي][\s\u200c]*سر[یي]ال/g, 'دیو مووی');
 }
 
-function normalizeCueText(raw, codec) {
+function normalizeCueText(raw: Uint8Array, codec: string) {
     let text = decodeText(raw).replace(/\0/g, '').trim();
     if (!text)
         return '';
@@ -379,16 +379,16 @@ function normalizeCueText(raw, codec) {
     text = text.replace(/<\/?[^>]+>/g, '');
     return rewriteBrandText(text.trim());
 }
-function vttStamp(seconds) {
+function vttStamp(seconds: number) {
     const ms = Math.max(0, Math.round(seconds * 1000));
     const h = Math.floor(ms / 3_600_000);
     const m = Math.floor((ms % 3_600_000) / 60_000);
     const s = Math.floor((ms % 60_000) / 1000);
     const f = ms % 1000;
-    const pad = (n, w = 2) => String(n).padStart(w, '0');
+    const pad = (n: any, w: any = 2) => String(n).padStart(w, '0');
     return `${pad(h)}:${pad(m)}:${pad(s)}.${pad(f, 3)}`;
 }
-function cuesToVtt(cues) {
+function cuesToVtt(cues: Array<{ start: number; end: number; text: string }>) {
     const lines = ['WEBVTT', ''];
     for (const cue of cues) {
         if (!cue.text)
@@ -401,7 +401,7 @@ function cuesToVtt(cues) {
     }
     return lines.join('\n');
 }
-function languageLabel(language, name, index) {
+function languageLabel(language: string, name: string, index: number) {
     const lang = language.toLowerCase();
     if (lang === 'per' || lang === 'fas' || lang === 'fa')
         return 'فارسی';
@@ -414,7 +414,7 @@ function languageLabel(language, name, index) {
     }
     return language || `زیرنویس ${index + 1}`;
 }
-function bcp47(language) {
+function bcp47(language: string) {
     const lang = language.toLowerCase();
     if (lang === 'per' || lang === 'fas')
         return 'fa';
@@ -422,7 +422,7 @@ function bcp47(language) {
         return 'en';
     return language || 'und';
 }
-async function loadElement(url, abs, limit, signal) {
+async function loadElement(url: string, abs: number, limit: number, signal: AbortSignal | undefined) {
     const header = await fetchRange(url, abs, 32, signal);
     const buf = new Bytes(header);
     const el = readElement(buf);
@@ -433,7 +433,7 @@ async function loadElement(url, abs, limit, signal) {
     const payload = await fetchRange(url, payloadAbs, size, signal);
     return { id: el.id, payload };
 }
-async function extractMkvTextSubtitles(url, signal) {
+async function extractMkvTextSubtitles(url: string, signal?: AbortSignal) {
     const head = await fetchRange(url, 0, HEADER_BYTES, signal);
     const top = new Bytes(head);
     const ebml = readElement(top);
@@ -446,7 +446,7 @@ async function extractMkvTextSubtitles(url, signal) {
     const segmentPayload = segment.payload;
     let seeks = new Map();
     let timestampScale = 1_000_000;
-    let tracks = [];
+    let tracks: any[] = [];
     let pos = segmentPayload;
     for (let i = 0; i < 8 && pos + 2 < head.length; i++) {
         const el = readElement(new Bytes(head, pos, head.length));
@@ -475,10 +475,10 @@ async function extractMkvTextSubtitles(url, signal) {
         catch {
         }
     }
-    const textTracks = tracks.filter((track) => track.type === TRACK_SUBTITLE && TEXT_CODECS.has(track.codec));
+    const textTracks = tracks.filter((track: any) => track.type === TRACK_SUBTITLE && TEXT_CODECS.has(track.codec));
     if (!textTracks.length)
         return [];
-    const wanted = new Set(textTracks.map((track) => track.number));
+    const wanted = new Set(textTracks.map((track: any) => track.number));
     const cuesAbs = seeks.get(ID.Cues);
     if (cuesAbs == null)
         return [];
@@ -487,8 +487,8 @@ async function extractMkvTextSubtitles(url, signal) {
     if (!cueRefs.length)
         return [];
     const scale = timestampScale / 1e9;
-    const codecByTrack = new Map(textTracks.map((track) => [track.number, track.codec]));
-    const parsed = await mapPool(cueRefs, FETCH_CONCURRENCY, async (cue) => {
+    const codecByTrack = new Map(textTracks.map((track: any) => [track.number, track.codec]));
+    const parsed = await mapPool(cueRefs, FETCH_CONCURRENCY, async (cue: any) => {
         try {
             const clusterAbs = segmentPayload + cue.cluster;
             const window = await fetchRange(url, clusterAbs + cue.relative, BLOCK_WINDOW, signal);
@@ -516,8 +516,8 @@ async function extractMkvTextSubtitles(url, signal) {
         list.push(cue);
         byTrack.set(cue.track, list);
     }
-    return textTracks.flatMap((track, index) => {
-        const list = (byTrack.get(track.number) ?? []).sort((a, b) => a.start - b.start);
+    return textTracks.flatMap((track: any, index: number) => {
+        const list = (byTrack.get(track.number) ?? []).sort((a: any, b: any) => a.start - b.start);
         for (let i = 0; i < list.length; i++) {
             const current = list[i];
             const next = list[i + 1];

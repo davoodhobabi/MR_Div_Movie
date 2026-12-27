@@ -8,11 +8,11 @@ const DIR_HREF_RE = /href\s*=\s*(?:"([^"]+\/)"|'([^']+\/)'|([^\s>]+\/))/gi;
 const FETCH_TIMEOUT_MS = 45_000;
 const MAX_SUBFOLDERS = 16;
 
-function withTrailingSlash(url) {
+function withTrailingSlash(url: string) {
   return url.endsWith('/') ? url : `${url}/`;
 }
 
-function decodeHtml(text) {
+function decodeHtml(text: string) {
   return text
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
@@ -23,15 +23,15 @@ function decodeHtml(text) {
     .trim();
 }
 
-function allowedFolder(raw) {
+function allowedFolder(raw: unknown) {
   const ok = allowedCatalogMediaUrl(raw);
   return ok ? withTrailingSlash(ok) : null;
 }
 
-function collectMatches(re, html) {
+function collectMatches(re: any, html: string) {
   const out = [];
   re.lastIndex = 0;
-  let match;
+  let match: RegExpExecArray | null;
   while ((match = re.exec(html)) !== null) {
     const raw = decodeHtml(match[1] || match[2] || match[3] || '');
     if (raw) out.push(raw);
@@ -39,7 +39,7 @@ function collectMatches(re, html) {
   return out;
 }
 
-function parseAutoIndexHtml(html, folderUrl) {
+function parseAutoIndexHtml(html: string, folderUrl: string) {
   const base = withTrailingSlash(folderUrl);
   const episodes = [];
   const subfolders = [];
@@ -47,7 +47,7 @@ function parseAutoIndexHtml(html, folderUrl) {
   const seenFolders = new Set();
 
   for (const hrefRaw of collectMatches(VIDEO_HREF_RE, html)) {
-    let absolute;
+    let absolute: string;
     try {
       absolute = new URL(hrefRaw, base).toString();
     } catch {
@@ -68,7 +68,7 @@ function parseAutoIndexHtml(html, folderUrl) {
   if (episodes.length === 0) {
     for (const hrefRaw of collectMatches(DIR_HREF_RE, html)) {
       if (!hrefRaw || hrefRaw === '../' || hrefRaw === './') continue;
-      let absolute;
+      let absolute: string;
       try {
         absolute = new URL(hrefRaw, base).toString();
       } catch {
@@ -82,18 +82,21 @@ function parseAutoIndexHtml(html, folderUrl) {
     }
   }
 
-  episodes.sort((a, b) =>
+  episodes.sort((a: any, b: any) =>
     a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
   );
-  subfolders.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  subfolders.sort((a: any, b: any) => a.localeCompare(b, undefined, { numeric: true }));
   return { episodes, subfolders };
 }
 
-async function fetchHtml(url) {
+async function fetchHtml(url: string) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
-    const fetched = await fetchCatalogDocument(url, controller.signal);
+    const fetched = (await fetchCatalogDocument(url, controller.signal)) as {
+      body: Buffer;
+      status?: number;
+    };
     const html = fetched.body.toString('utf8');
     const status = fetched.status || 200;
     if (status >= 400) {
@@ -106,7 +109,7 @@ async function fetchHtml(url) {
       throw new Error('IRAN_IP_REQUIRED');
     }
     return html;
-  } catch (err) {
+  } catch (err: any) {
     if (err && err.name === 'AbortError') throw new Error('TIMEOUT');
     throw err;
   } finally {
@@ -114,7 +117,7 @@ async function fetchHtml(url) {
   }
 }
 
-async function fetchEpisodeList(folderUrl) {
+async function fetchEpisodeList(folderUrl: string) {
   const url = allowedFolder(folderUrl);
   if (!url) return { episodes: [], status: 'skipped' };
   const html = await fetchHtml(url);
@@ -122,11 +125,11 @@ async function fetchEpisodeList(folderUrl) {
   if (parsed.episodes.length > 0) {
     return { episodes: parsed.episodes, status: 'ok' };
   }
-  const nested = [];
+  const nested: Array<{ name: string; url: string }> = [];
   const seen = new Set();
   const targets = parsed.subfolders.slice(0, MAX_SUBFOLDERS);
   await Promise.all(
-    targets.map(async (sub) => {
+    targets.map(async (sub: any) => {
       try {
         const childHtml = await fetchHtml(sub);
         const child = parseAutoIndexHtml(childHtml, sub);
@@ -139,7 +142,7 @@ async function fetchEpisodeList(folderUrl) {
       }
     }),
   );
-  nested.sort((a, b) =>
+  nested.sort((a: any, b: any) =>
     a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
   );
   if (nested.length === 0) return { episodes: [], status: 'empty' };

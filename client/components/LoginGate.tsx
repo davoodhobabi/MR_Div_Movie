@@ -40,31 +40,59 @@ export function LoginGate() {
         editable={!gate.sending}
       />
       <Text style={styles.label}>{strings.loginPasswordLabel}</Text>
-      <TextInput
-        value={gate.password}
-        onChangeText={gate.setPassword}
-        secureTextEntry
-        autoCapitalize="none"
-        autoCorrect={false}
-        placeholder={strings.loginPasswordPlaceholder}
-        placeholderTextColor={colors.textDim}
-        style={styles.input}
-        editable={!gate.sending}
-      />
+      <View style={styles.passwordWrap}>
+        <TextInput
+          value={gate.password}
+          onChangeText={gate.setPassword}
+          secureTextEntry={!gate.passwordVisible}
+          autoCapitalize="none"
+          autoCorrect={false}
+          placeholder={strings.loginPasswordPlaceholder}
+          placeholderTextColor={colors.textDim}
+          style={[styles.input, styles.passwordInput]}
+          editable={!gate.sending}
+        />
+        <Pressable
+          onPress={gate.togglePasswordVisible}
+          accessibilityRole="button"
+          accessibilityLabel={gate.passwordVisible ? strings.loginPasswordHide : strings.loginPasswordShow}
+          style={styles.passwordToggle}
+        >
+          <Ionicons
+            name={gate.passwordVisible ? 'eye-off-outline' : 'eye-outline'}
+            size={20}
+            color={colors.textMuted}
+          />
+        </Pressable>
+      </View>
       {gate.mode === 'register' ? (
         <>
           <Text style={styles.label}>{strings.loginConfirmLabel}</Text>
-          <TextInput
-            value={gate.confirm}
-            onChangeText={gate.setConfirm}
-            secureTextEntry
-            autoCapitalize="none"
-            autoCorrect={false}
-            placeholder={strings.loginConfirmPlaceholder}
-            placeholderTextColor={colors.textDim}
-            style={styles.input}
-            editable={!gate.sending}
-          />
+          <View style={styles.passwordWrap}>
+            <TextInput
+              value={gate.confirm}
+              onChangeText={gate.setConfirm}
+              secureTextEntry={!gate.confirmVisible}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder={strings.loginConfirmPlaceholder}
+              placeholderTextColor={colors.textDim}
+              style={[styles.input, styles.passwordInput]}
+              editable={!gate.sending}
+            />
+            <Pressable
+              onPress={gate.toggleConfirmVisible}
+              accessibilityRole="button"
+              accessibilityLabel={gate.confirmVisible ? strings.loginPasswordHide : strings.loginPasswordShow}
+              style={styles.passwordToggle}
+            >
+              <Ionicons
+                name={gate.confirmVisible ? 'eye-off-outline' : 'eye-outline'}
+                size={20}
+                color={colors.textMuted}
+              />
+            </Pressable>
+          </View>
         </>
       ) : null}
       <TvPressable

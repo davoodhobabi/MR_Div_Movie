@@ -1,3 +1,4 @@
+import type { CompatRequest, CompatResponse } from '../http/http.type.ts';
 import { URL } from 'node:url';
 import { allowedCatalogMediaUrl } from './catalogMediaHosts.ts';
 import { runCaptured } from '../proc/proc.logical.ts';
@@ -13,7 +14,7 @@ publicDns.setServers(['8.8.8.8', '1.1.1.1', '94.140.14.14']);
 
 const resolvedIp = new Map();
 
-function refererFor(url) {
+function refererFor(url: string) {
   try {
     const parsed = new URL(url);
     return `${parsed.protocol}//${parsed.hostname}/`;
@@ -22,15 +23,15 @@ function refererFor(url) {
   }
 }
 
-function withTimeout(promise, ms, label) {
-  return new Promise((resolve, reject) => {
+function withTimeout(promise: Promise<any>, ms: number, label: string) {
+  return new Promise((resolve: any, reject: any) => {
     const timer = setTimeout(() => reject(new Error(label)), ms);
     promise.then(
-      (value) => {
+      (value: unknown) => {
         clearTimeout(timer);
         resolve(value);
       },
-      (err) => {
+      (err: unknown) => {
         clearTimeout(timer);
         reject(err);
       },
@@ -38,23 +39,23 @@ function withTimeout(promise, ms, label) {
   });
 }
 
-async function resolveCatalogHost(hostname) {
+async function resolveCatalogHost(hostname: string) {
   const key = String(hostname || '').toLowerCase();
   if (!key) throw new Error('BAD_HOST');
   const cached = resolvedIp.get(key);
   if (cached) return cached;
   let ip = '';
   try {
-    const records = await withTimeout(publicDns.resolve4(key), 4000, 'DNS_TIMEOUT');
+    const records = (await withTimeout(publicDns.resolve4(key), 4000, 'DNS_TIMEOUT')) as string[];
     ip = records[0] || '';
   } catch {
   }
   if (!ip) {
-    const looked = await withTimeout(
+    const looked = (await withTimeout(
       dns.promises.lookup(key, { family: 4 }),
       4000,
       'DNS_TIMEOUT',
-    );
+    )) as { address: string };
     ip = looked.address;
   }
   if (!ip) throw new Error('DNS_FAIL');
@@ -62,28 +63,28 @@ async function resolveCatalogHost(hostname) {
   return ip;
 }
 
-function lookupCatalog(hostname, options, callback) {
+function lookupCatalog(hostname: string, options: any, callback: (...args: any[]) => void) {
   resolveCatalogHost(hostname)
-    .then((address) => {
+    .then((address: any) => {
       if (options && options.all) {
         callback(null, [{ address, family: 4 }]);
         return;
       }
       callback(null, address, 4);
     })
-    .catch((err) => callback(err instanceof Error ? err : new Error(String(err))));
+    .catch((err: unknown) => callback(err instanceof Error ? err : new Error(String(err))));
 }
 
-function httpsRange(url, start, end, redirects = 0) {
-  return new Promise((resolve, reject) => {
+function httpsRange(url: string, start: number, end: number, redirects: number = 0) {
+  return new Promise((resolve: any, reject: any) => {
     if (redirects > 10) {
       reject(new Error('REDIRECT'));
       return;
     }
-    let parsed;
+    let parsed: any;
     try {
       parsed = new URL(url);
-    } catch (err) {
+    } catch (err: any) {
       reject(err instanceof Error ? err : new Error(String(err)));
       return;
     }
@@ -108,7 +109,7 @@ function httpsRange(url, start, end, redirects = 0) {
         lookup: lookupCatalog,
         servername: parsed.hostname,
       },
-      (res) => {
+      (res: any) => {
         const status = res.statusCode || 0;
         if ([301, 302, 303, 307, 308].includes(status) && res.headers.location) {
           res.resume();
@@ -121,8 +122,8 @@ function httpsRange(url, start, end, redirects = 0) {
           reject(new Error(`HTTP_${status}`));
           return;
         }
-        const chunks = [];
-        res.on('data', (chunk) => chunks.push(chunk));
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
         res.on('end', () =>
           resolve({
             body: Buffer.concat(chunks),
@@ -143,11 +144,11 @@ function httpsRange(url, start, end, redirects = 0) {
   });
 }
 
-async function spawnCurl(args, maxBuffer) {
+async function spawnCurl(args: string[], maxBuffer: number) {
   return runCaptured(['curl', ...args], { maxStdout: maxBuffer });
 }
 
-async function curlRange(url, start, end) {
+async function curlRange(url: string, start: number, end: number) {
   const parsed = new URL(url);
   const ip = await resolveCatalogHost(parsed.hostname);
   const port = parsed.port || '443';
@@ -185,7 +186,7 @@ async function curlRange(url, start, end) {
   };
 }
 
-async function fetchRange(url, start, end) {
+async function fetchRange(url: string, start: number, end: number) {
   const response = await fetch(url, {
     method: 'GET',
     headers: {
@@ -208,7 +209,7 @@ async function fetchRange(url, start, end) {
   };
 }
 
-async function fetchCatalogBytes(url, start, end, signal) {
+async function fetchCatalogBytes(url: string, start: number, end: number, signal: AbortSignal | undefined): Promise<{ body: Buffer; status?: number; contentType?: string; finalUrl?: string; contentRange?: string }> {
   if (signal?.aborted) throw new Error('ABORT');
   const safeStart = Math.max(0, Number(start) || 0);
   const safeEnd = Math.max(safeStart, Number(end) || safeStart);
@@ -221,17 +222,17 @@ async function fetchCatalogBytes(url, start, end, signal) {
   for (const run of strategies) {
     if (signal?.aborted) throw new Error('ABORT');
     try {
-      const result = await Promise.resolve(run());
-      if (result?.body?.length) return result;
+      const result = (await Promise.resolve(run())) as { body?: Buffer; status?: number; contentType?: string; finalUrl?: string; contentRange?: string };
+      if (result?.body?.length) return result as { body: Buffer; status?: number; contentType?: string; finalUrl?: string; contentRange?: string };
       failures.push('EMPTY');
-    } catch (err) {
+    } catch (err: any) {
       failures.push(err instanceof Error ? err.message : String(err));
     }
   }
   throw new Error(failures.join(' | ') || 'FETCH_FAIL');
 }
 
-async function fetchCatalogRange(url, start, length, signal) {
+async function fetchCatalogRange(url: string, start: number, length: number, signal: AbortSignal | undefined) {
   const safeStart = Math.max(0, Number(start) || 0);
   const safeLen = Math.max(1, Number(length) || 1);
   const end = safeStart + safeLen - 1;
@@ -241,16 +242,16 @@ async function fetchCatalogRange(url, start, length, signal) {
 
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 
-function httpsDocument(url, redirects = 0) {
-  return new Promise((resolve, reject) => {
+function httpsDocument(url: string, redirects: number = 0) {
+  return new Promise((resolve: any, reject: any) => {
     if (redirects > 10) {
       reject(new Error('REDIRECT'));
       return;
     }
-    let parsed;
+    let parsed: any;
     try {
       parsed = new URL(url);
-    } catch (err) {
+    } catch (err: any) {
       reject(err instanceof Error ? err : new Error(String(err)));
       return;
     }
@@ -274,7 +275,7 @@ function httpsDocument(url, redirects = 0) {
         lookup: lookupCatalog,
         servername: parsed.hostname,
       },
-      (res) => {
+      (res: any) => {
         const status = res.statusCode || 0;
         if ([301, 302, 303, 307, 308].includes(status) && res.headers.location) {
           res.resume();
@@ -282,9 +283,9 @@ function httpsDocument(url, redirects = 0) {
           resolve(httpsDocument(next, redirects + 1));
           return;
         }
-        const chunks = [];
+        const chunks: Buffer[] = [];
         let total = 0;
-        res.on('data', (chunk) => {
+        res.on('data', (chunk: Buffer) => {
           total += chunk.length;
           if (total > MAX_DOCUMENT_BYTES) {
             res.destroy();
@@ -312,7 +313,7 @@ function httpsDocument(url, redirects = 0) {
   });
 }
 
-async function curlDocument(url) {
+async function curlDocument(url: string) {
   const parsed = new URL(url);
   const ip = await resolveCatalogHost(parsed.hostname);
   const port = parsed.port || '443';
@@ -363,7 +364,7 @@ async function curlDocument(url) {
   };
 }
 
-async function fetchDocument(url) {
+async function fetchDocument(url: string) {
   const response = await fetch(url, {
     method: 'GET',
     headers: {
@@ -383,7 +384,7 @@ async function fetchDocument(url) {
   };
 }
 
-async function fetchCatalogDocument(url, signal) {
+async function fetchCatalogDocument(url: string, signal: AbortSignal | undefined) {
   if (signal?.aborted) throw new Error('ABORT');
   const failures = [];
   const strategies = [
@@ -394,10 +395,10 @@ async function fetchCatalogDocument(url, signal) {
   for (const run of strategies) {
     if (signal?.aborted) throw new Error('ABORT');
     try {
-      const result = await Promise.resolve(run());
-      if (result?.body?.length) return result;
+      const result = (await Promise.resolve(run())) as { body?: Buffer; status?: number; contentType?: string; finalUrl?: string; contentRange?: string };
+      if (result?.body?.length) return result as { body: Buffer; status?: number; contentType?: string; finalUrl?: string; contentRange?: string };
       failures.push('EMPTY');
-    } catch (err) {
+    } catch (err: any) {
       failures.push(err instanceof Error ? err.message : String(err));
     }
   }
@@ -405,27 +406,27 @@ async function fetchCatalogDocument(url, signal) {
 }
 
 let mediaProxyPort = 0;
-let mediaProxyReady = null;
+let mediaProxyReady: Promise<number> | null = null;
 
-function allowedProxyTarget(raw) {
+function allowedProxyTarget(raw: unknown) {
   return allowedCatalogMediaUrl(raw);
 }
 
-function pipeCatalogHttps(target, clientReq, clientRes, redirects = 0) {
+function pipeCatalogHttps(target: string, clientReq: CompatRequest, clientRes: CompatResponse, redirects: number = 0) {
   if (redirects > 10) {
     clientRes.statusCode = 502;
     clientRes.end();
     return;
   }
   const parsed = new URL(target);
-  const headers = {
+  const headers: Record<string, string> = {
     'User-Agent': USER_AGENT,
     Accept: '*/*',
     Referer: refererFor(target),
     Host: parsed.hostname,
     Connection: 'close',
   };
-  if (clientReq.headers.range) headers.Range = clientReq.headers.range;
+  if (clientReq.headers.range) headers.Range = String(clientReq.headers.range);
   const upstream = https.request(
     {
       hostname: parsed.hostname,
@@ -436,7 +437,7 @@ function pipeCatalogHttps(target, clientReq, clientRes, redirects = 0) {
       lookup: lookupCatalog,
       servername: parsed.hostname,
     },
-    (incoming) => {
+    (incoming: any) => {
       const status = incoming.statusCode || 0;
       if ([301, 302, 303, 307, 308].includes(status) && incoming.headers.location) {
         incoming.resume();
@@ -478,8 +479,8 @@ function ensureMediaProxy() {
   if (mediaProxyPort) return Promise.resolve(mediaProxyPort);
   if (mediaProxyReady) return mediaProxyReady;
   mediaProxyReady = withTimeout(
-    new Promise((resolve, reject) => {
-      const server = http.createServer((req, res) => {
+    new Promise<number>((resolve, reject) => {
+      const server = http.createServer((req: any, res: any) => {
         try {
           const parsed = new URL(req.url || '/', 'http://127.0.0.1');
           const target = allowedProxyTarget(parsed.searchParams.get('url') || '');
@@ -507,14 +508,14 @@ function ensureMediaProxy() {
     }),
     2500,
     'PROXY_TIMEOUT',
-  ).catch((err) => {
+  ).then((port) => Number(port)).catch((err: unknown) => {
     mediaProxyReady = null;
     throw err;
   });
   return mediaProxyReady;
 }
 
-async function ffmpegHttpsInput(target) {
+async function ffmpegHttpsInput(target: string) {
   const raw = String(target || '').trim();
   if (!/^https:\/\//i.test(raw)) {
     return {
@@ -529,7 +530,7 @@ async function ffmpegHttpsInput(target) {
       headers: '',
     };
   } catch {
-    let parsed;
+    let parsed: any;
     try {
       parsed = new URL(raw);
     } catch {

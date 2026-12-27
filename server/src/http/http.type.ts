@@ -8,7 +8,7 @@ export type CompatRequest = {
   headers: CompatHeaders;
   dmovieMediaToken?: string;
   socket: { remoteAddress: string };
-  on: (event: string, listener: (...args: unknown[]) => void) => CompatRequest;
+  on: (event: string, listener: (...args: any[]) => void) => CompatRequest;
   destroy: () => void;
 };
 
@@ -21,5 +21,5 @@ export type CompatResponse = {
   end: (body?: string | Buffer | Uint8Array) => void;
   write: (chunk: string | Buffer | Uint8Array) => boolean;
   destroy: () => void;
-  on: (event: string, listener: (...args: unknown[]) => void) => CompatResponse;
+  on: (event: string, listener: (...args: any[]) => void) => CompatResponse;
 };

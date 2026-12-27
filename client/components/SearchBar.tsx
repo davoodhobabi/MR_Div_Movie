@@ -116,7 +116,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   blur: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderWidth: 0,
     zIndex: 0,
   },
@@ -140,7 +140,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     fontFamily: fonts.regular,
     writingDirection: 'rtl',
-    outlineStyle: 'none',
+    outlineStyle: 'solid',
     outlineWidth: 0,
   },
   clear: {

@@ -6,16 +6,16 @@ export type RunResult = {
 };
 
 export type PreparedStatement = {
-  get: (...params: SqlParam[]) => Promise<Record<string, unknown> | undefined>;
-  all: (...params: SqlParam[]) => Promise<Record<string, unknown>[]>;
-  run: (...params: SqlParam[]) => Promise<RunResult>;
+  get: (...params: unknown[]) => Promise<Record<string, unknown> | undefined>;
+  all: (...params: unknown[]) => Promise<Record<string, unknown>[]>;
+  run: (...params: unknown[]) => Promise<RunResult>;
 };
 
 export type MysqlConn = {
   exec: (sql: string) => Promise<void>;
   prepare: (sql: string) => PreparedStatement;
-  get: (sql: string, ...params: SqlParam[]) => Promise<Record<string, unknown> | undefined>;
-  all: (sql: string, ...params: SqlParam[]) => Promise<Record<string, unknown>[]>;
-  run: (sql: string, ...params: SqlParam[]) => Promise<RunResult>;
+  get: (sql: string, ...params: unknown[]) => Promise<Record<string, unknown> | undefined>;
+  all: (sql: string, ...params: unknown[]) => Promise<Record<string, unknown>[]>;
+  run: (sql: string, ...params: unknown[]) => Promise<RunResult>;
   close: () => Promise<void>;
 };

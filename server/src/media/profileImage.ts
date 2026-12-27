@@ -1,3 +1,4 @@
+import type { CompatRequest, CompatResponse } from '../http/http.type.ts';
 import { openCatalogDb } from '../db/catalogDb.ts';
 
 const FETCH_TIMEOUT_MS = 18_000;
@@ -9,20 +10,20 @@ const thumbCache = new Map();
 const bytesCache = new Map();
 const inflight = new Map();
 
-function applyCors(res) {
+function applyCors(res: CompatResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Accept, Content-Type');
 }
 
-function requestUrl(req) {
+function requestUrl(req: CompatRequest) {
   const raw = req.url || '/';
   if (/^https?:\/\//i.test(raw)) return new URL(raw);
   const host = req.headers.host || 'localhost';
   return new URL(raw, `http://${host}`);
 }
 
-async function fetchJson(url) {
+async function fetchJson(url: string) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
@@ -39,7 +40,7 @@ async function fetchJson(url) {
   }
 }
 
-async function wikiThumbForName(name) {
+async function wikiThumbForName(name: string) {
   const key = String(name || '').trim().slice(0, 200);
   if (!key) return null;
   if (thumbCache.has(key)) return thumbCache.get(key);
@@ -75,7 +76,7 @@ async function wikiThumbForName(name) {
   }
 }
 
-async function fetchThumbBytes(thumbUrl) {
+async function fetchThumbBytes(thumbUrl: string) {
   if (bytesCache.has(thumbUrl)) return bytesCache.get(thumbUrl);
 
   const controller = new AbortController();
@@ -100,7 +101,7 @@ async function fetchThumbBytes(thumbUrl) {
   }
 }
 
-function allowedImageUrl(raw) {
+function allowedImageUrl(raw: unknown) {
   if (!raw || typeof raw !== 'string') return null;
   try {
     const url = new URL(raw);
@@ -120,7 +121,7 @@ async function catalogDb() {
   }
 }
 
-async function storedPhotoUrl(name) {
+async function storedPhotoUrl(name: string) {
   try {
     const db = await catalogDb();
     const row = await db?.get('SELECT photo_url FROM people WHERE name = ?', name);
@@ -130,7 +131,7 @@ async function storedPhotoUrl(name) {
   }
 }
 
-async function rememberPhotoUrl(name, imageUrl) {
+async function rememberPhotoUrl(name: string, imageUrl: string) {
   try {
     const db = await catalogDb();
     await db?.run(
@@ -145,7 +146,7 @@ async function rememberPhotoUrl(name, imageUrl) {
   }
 }
 
-async function handleProfileImage(req, res) {
+async function handleProfileImage(req: CompatRequest, res: CompatResponse) {
   const parsed = requestUrl(req);
   if (parsed.pathname !== '/api/profile-image') return false;
 

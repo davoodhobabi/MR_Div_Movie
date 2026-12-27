@@ -3,6 +3,5 @@
   "port": 21,
   "user": "uiraukiw",
   "password": "",
-  "remoteDir": "/movie.mr-div.ir",
-  "localDir": "host"
+  "remoteDir": "/movie.mr-div.ir"
 }

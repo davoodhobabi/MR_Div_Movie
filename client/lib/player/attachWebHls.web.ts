@@ -1,5 +1,5 @@
 import Hls from 'hls.js';
-import type { AttachWebHlsHooks } from './attachWebHls.type';
+import type { AttachWebHlsHooks, HlsFragState } from './attachWebHls.type';
 import {
   hlsResumeLoadPosition,
   unexpectedPlaybackReset,
@@ -169,7 +169,7 @@ export async function attachWebHls(
       return;
     }
     if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-      const resume = hlsResumeLoadPosition(video, hls, lastKnownTime);
+      const resume = hlsResumeLoadPosition(video, hls as unknown as HlsFragState, lastKnownTime);
       hls.startLoad(resume);
       return;
     }

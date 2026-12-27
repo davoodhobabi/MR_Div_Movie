@@ -1,16 +1,17 @@
+import type { MysqlConn } from '../db/mysql.type.ts';
 const PERSIAN_RE = /[\u0600-\u06FF]/;
 const IMDB_RE = /^tt\d{5,}$/i;
 const WIKI_UA = 'DMovieCatalog/1.0 (https://movie.mr-div.ir; catalog enrichment)';
 
-function log(...args) {
+function log(...args: unknown[]) {
   console.log(`[persian-enrich ${new Date().toISOString()}]`, ...args);
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number) {
+  return new Promise((resolve: any) => setTimeout(resolve, ms));
 }
 
-async function fetchJson(url, options = {}) {
+async function fetchJson(url: string, options: Record<string, unknown> = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   try {
@@ -32,10 +33,10 @@ async function fetchJson(url, options = {}) {
   }
 }
 
-async function wikiTitles(ids) {
+async function wikiTitles(ids: string[]) {
   const values = ids
-    .filter((id) => IMDB_RE.test(id))
-    .map((id) => `"${id}"`)
+    .filter((id: string) => IMDB_RE.test(id))
+    .map((id: string) => `"${id}"`)
     .join(' ');
   if (!values) return {};
   const query = `PREFIX schema: <http://schema.org/>
@@ -72,11 +73,11 @@ SELECT ?imdb ?title WHERE {
         payload = await fetchJson(endpoint);
       }
       if (payload) break;
-    } catch (err) {
+    } catch (err: any) {
       log('wikidata batch failed', err instanceof Error ? err.message : String(err));
     }
   }
-  const out = {};
+  const out: Record<string, string> = {};
   for (const row of payload?.results?.bindings || []) {
     const imdb = row?.imdb?.value;
     const title = row?.title?.value;
@@ -85,7 +86,7 @@ SELECT ?imdb ?title WHERE {
   return out;
 }
 
-async function wikiExtract(title) {
+async function wikiExtract(title: any) {
   const url = `https://fa.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`;
   const payload = await fetchJson(url);
   const extract = String(payload?.extract || '').trim();
@@ -96,7 +97,7 @@ async function wikiExtract(title) {
   return sentence > 400 ? cut.slice(0, sentence + 1) : cut;
 }
 
-async function wikiFaPersonName(englishName) {
+async function wikiFaPersonName(englishName: any) {
   const key = String(englishName || '').trim().slice(0, 120);
   if (!key || PERSIAN_RE.test(key)) return key;
   const payload = await fetchJson(
@@ -109,24 +110,24 @@ async function wikiFaPersonName(englishName) {
   return null;
 }
 
-function needsPersianOverview(row) {
+function needsPersianOverview(row: Record<string, unknown>) {
   const fa = String(row?.overview_fa || row?.overviewFa || '').trim();
   if (!fa) return true;
   return !PERSIAN_RE.test(fa);
 }
 
-async function fillPersianPlots(db, imdbIds) {
-  let need;
+async function fillPersianPlots(db: MysqlConn, imdbIds?: string[]) {
+  let need: Record<string, unknown>[];
   if (imdbIds && imdbIds.length) {
-    const unique = [...new Set(imdbIds)].filter((id) => IMDB_RE.test(id));
+    const unique = [...new Set(imdbIds)].filter((id: string) => IMDB_RE.test(id));
     if (!unique.length) return;
     const placeholders = unique.map(() => '?').join(', ');
-    need = await db.all(`SELECT imdb_id AS imdbId, overview_fa AS overviewFa FROM title_meta
-         WHERE imdb_id IN (${placeholders}) AND status IN ('ok', 'missing')`, ...unique)
+    need = (await db.all(`SELECT imdb_id AS imdbId, overview_fa AS overviewFa FROM title_meta
+         WHERE imdb_id IN (${placeholders}) AND status IN ('ok', 'missing')`, ...unique))
       .filter(needsPersianOverview);
   } else {
-    need = await db.all(`SELECT imdb_id AS imdbId, overview_fa AS overviewFa FROM title_meta
-         WHERE status IN ('ok', 'missing')`)
+    need = (await db.all(`SELECT imdb_id AS imdbId, overview_fa AS overviewFa FROM title_meta
+         WHERE status IN ('ok', 'missing')`))
       .filter(needsPersianOverview);
   }
   if (!need.length) return;
@@ -136,23 +137,23 @@ async function fillPersianPlots(db, imdbIds) {
   let filled = 0;
   for (let offset = 0; offset < need.length; offset += batchSize) {
     const batch = need.slice(offset, offset + batchSize);
-    const ids = batch.map((row) => row.imdbId);
-    let titles = {};
+    const ids = batch.map((row: Record<string, unknown>) => String(row.imdbId));
+    let titles: Record<string, string> = {};
     try {
       titles = await wikiTitles(ids);
-    } catch (err) {
+    } catch (err: any) {
       log('wikidata failed', err instanceof Error ? err.message : String(err));
       continue;
     }
     for (const row of batch) {
-      const title = titles[row.imdbId];
+      const title = titles[String(row.imdbId)];
       if (!title) continue;
       try {
         const extract = await wikiExtract(title);
         if (!extract) continue;
         const result = await update.run(extract, row.imdbId);
         if (result.changes) filled += 1;
-      } catch (err) {
+      } catch (err: any) {
         log('wikipedia fail', row.imdbId, err instanceof Error ? err.message : String(err));
       }
     }
@@ -160,7 +161,7 @@ async function fillPersianPlots(db, imdbIds) {
   }
 }
 
-async function localizePersonField(name) {
+async function localizePersonField(name: string) {
   const raw = String(name || '').trim();
   if (!raw) return raw;
   if (PERSIAN_RE.test(raw)) return raw;
@@ -169,10 +170,10 @@ async function localizePersonField(name) {
   return fa || raw;
 }
 
-async function localizePeopleCredits(db, imdbIds) {
-  let rows;
+async function localizePeopleCredits(db: MysqlConn, imdbIds?: string[]) {
+  let rows: Record<string, unknown>[];
   if (imdbIds && imdbIds.length) {
-    const unique = [...new Set(imdbIds)].filter((id) => IMDB_RE.test(id));
+    const unique = [...new Set(imdbIds)].filter((id: string) => IMDB_RE.test(id));
     const placeholders = unique.map(() => '?').join(', ');
     rows = await db.all(`SELECT imdb_id AS imdbId, director_json AS directorJson, cast_json AS castJson
          FROM title_meta WHERE imdb_id IN (${placeholders})`, ...unique);
@@ -188,12 +189,12 @@ async function localizePeopleCredits(db, imdbIds) {
     let director = null;
     let cast = [];
     try {
-      director = row.directorJson ? JSON.parse(row.directorJson) : null;
+      director = row.directorJson ? JSON.parse(String(row.directorJson)) : null;
     } catch {
       director = null;
     }
     try {
-      cast = row.castJson ? JSON.parse(row.castJson) : [];
+      cast = row.castJson ? JSON.parse(String(row.castJson)) : [];
       if (!Array.isArray(cast)) cast = [];
     } catch {
       cast = [];
@@ -227,7 +228,7 @@ async function localizePeopleCredits(db, imdbIds) {
   log('localize done', `changed=${changed}`);
 }
 
-function pickDisplayOverview(meta) {
+function pickDisplayOverview(meta: Record<string, unknown> | null | undefined) {
   if (!meta) return null;
   const fa = String(meta.overview_fa || '').trim();
   const en = String(meta.overview_en || '').trim();

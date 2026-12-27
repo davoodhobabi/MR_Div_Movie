@@ -1,3 +1,4 @@
+import type { MysqlConn } from './mysql.type.ts';
 import { openMysql } from './mysql.logical.ts';
 import { catalogDataDir as resolveCatalogDataDir } from '../env.logical.ts';
 import * as fs from 'node:fs';
@@ -71,14 +72,14 @@ const SCHEMA = `
   );
 `;
 
-let catalog;
+let catalog: MysqlConn | undefined;
 
 async function openCatalogDb() {
   if (catalog) return catalog;
   const db = openMysql();
   await db.exec(SCHEMA);
   const columns = await db.all('PRAGMA table_info(title_meta)');
-  const names = new Set(columns.map((column) => String(column.name).toLowerCase()));
+  const names = new Set(columns.map((column: any) => String(column.name).toLowerCase()));
   if (!names.has('released_on')) {
     await db.exec('ALTER TABLE title_meta ADD COLUMN released_on VARCHAR(40)');
   }
@@ -92,12 +93,12 @@ async function openCatalogDb() {
     await db.exec('ALTER TABLE title_meta ADD COLUMN poster_url VARCHAR(2048)');
   }
   const peopleColumns = await db.all('PRAGMA table_info(people)');
-  const peopleNames = new Set(peopleColumns.map((column) => String(column.name).toLowerCase()));
+  const peopleNames = new Set(peopleColumns.map((column: any) => String(column.name).toLowerCase()));
   if (!peopleNames.has('photo_url')) {
     await db.exec('ALTER TABLE people ADD COLUMN photo_url VARCHAR(2048)');
   }
   const itemColumns = await db.all('PRAGMA table_info(items)');
-  const itemNames = new Set(itemColumns.map((column) => String(column.name).toLowerCase()));
+  const itemNames = new Set(itemColumns.map((column: any) => String(column.name).toLowerCase()));
   if (!itemNames.has('fresh_at')) {
     await db.exec('ALTER TABLE items ADD COLUMN fresh_at VARCHAR(40)');
   }
@@ -111,7 +112,7 @@ async function openCatalogDb() {
     await db.exec('ALTER TABLE items ADD COLUMN updated_at VARCHAR(40)');
   }
   const unstamped = await db.get('SELECT COUNT(*) AS count FROM items WHERE added_at IS NULL OR updated_at IS NULL');
-  if (unstamped && unstamped.count > 0) {
+  if (unstamped && Number(unstamped.count) > 0) {
     const stampedAt = new Date().toISOString();
     await db.run(`UPDATE items
        SET added_at = COALESCE(added_at, ?),
@@ -122,35 +123,35 @@ async function openCatalogDb() {
   return catalog;
 }
 
-async function getState(db, key) {
+async function getState(db: MysqlConn, key: string) {
   const row = await db.get('SELECT value FROM catalog_state WHERE `key` = ?', key);
   return row ? row.value : null;
 }
 
-async function setState(db, key, value) {
+async function setState(db: MysqlConn, key: string, value: unknown) {
   await db.run('INSERT INTO catalog_state (`key`, value) VALUES (?, ?) ON CONFLICT(`key`) DO UPDATE SET value = excluded.value', key, value);
 }
 
-function imageUrl(filePath, size) {
+function imageUrl(filePath: string, size: string) {
   if (!filePath || typeof filePath !== 'string') return null;
   if (/^https?:\/\//i.test(filePath)) return filePath;
   const suffix = filePath.startsWith('/') ? filePath : `/${filePath}`;
   return `${IMAGE_BASE}${size}${suffix}`;
 }
 
-function posterUrl(filePath) {
+function posterUrl(filePath: string) {
   return imageUrl(filePath, 'w342');
 }
 
-function backdropUrl(filePath) {
+function backdropUrl(filePath: string) {
   return imageUrl(filePath, 'w780');
 }
 
-function profileUrl(filePath) {
+function profileUrl(filePath: string) {
   return imageUrl(filePath, 'w185');
 }
 
-function pidAlive(pid) {
+function pidAlive(pid: number) {
   if (!pid || !Number.isFinite(pid)) return false;
   try {
     process.kill(pid, 0);
@@ -163,10 +164,10 @@ function pidAlive(pid) {
 function acquireCatalogLock() {
   const lockPath = catalogLockPath();
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
-  let fd;
+  let fd: number;
   try {
     fd = fs.openSync(lockPath, 'wx');
-  } catch (err) {
+  } catch (err: any) {
     if (!err || err.code !== 'EEXIST') throw err;
     let existing = 0;
     try {

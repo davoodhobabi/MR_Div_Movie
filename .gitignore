@@ -6,12 +6,12 @@ node_modules/
 # Expo
 client/.expo/
 client/dist/
+admin/dist/
+admin/node_modules/
 web-build/
-# Host deploy package: keep Node sources in git; ignore build output + ffmpeg binary
-server/host/dist/
-server/host/vendor/
-server/host/tmp/
-server/host/downloads/*.apk
+server/vendor/
+server/tmp/
+server/downloads/*.apk
 expo-env.d.ts
 
 # Native
@@ -56,7 +56,6 @@ client/android
 client/.gradle-home/
 
 # local HLS remux cache
-server/lib/catalog/tmp/
 client/lib/catalog/tmp/
 
 client/.tmp-py/

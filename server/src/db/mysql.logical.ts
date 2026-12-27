@@ -116,7 +116,25 @@ async function endTx() {
   if (unlock) unlock();
 }
 
-async function runUnsafe(sql: string, params: SqlParam[] = []) {
+function asSqlParams(params: unknown[]): SqlParam[] {
+  return params.map((value) => {
+    if (value == null) return null;
+    if (
+      typeof value === 'string' ||
+      typeof value === 'number' ||
+      typeof value === 'bigint' ||
+      typeof value === 'boolean' ||
+      value instanceof Date ||
+      Buffer.isBuffer(value) ||
+      value instanceof Uint8Array
+    ) {
+      return value;
+    }
+    return String(value);
+  });
+}
+
+async function runUnsafe(sql: string, params: unknown[] = []) {
   const rewritten = rewriteSql(sql);
   const table = pragmaTable(sql);
   if (table) {
@@ -133,14 +151,14 @@ async function runUnsafe(sql: string, params: SqlParam[] = []) {
   if (isBegin(rewritten)) {
     await beginTx();
     try {
-      return await reserved!.unsafe(rewritten, params);
+      return await reserved!.unsafe(rewritten, asSqlParams(params));
     } catch (err) {
       await endTx();
       throw err;
     }
   }
   try {
-    return await activeSql().unsafe(rewritten, params);
+    return await activeSql().unsafe(rewritten, asSqlParams(params));
   } finally {
     if (isEnd(rewritten)) await endTx();
   }
@@ -153,10 +171,12 @@ function asRows(result: unknown): Record<string, unknown>[] {
 }
 
 function asRun(result: unknown): RunResult {
-  const header = result as { affectedRows?: number; insertId?: number; count?: number } | undefined;
+  const header = result as
+    | { affectedRows?: number; insertId?: number; lastInsertRowid?: number; count?: number }
+    | undefined;
   return {
     changes: Number(header?.affectedRows ?? header?.count ?? 0),
-    lastInsertRowid: Number(header?.insertId ?? 0),
+    lastInsertRowid: Number(header?.insertId ?? header?.lastInsertRowid ?? 0),
   };
 }
 
@@ -176,26 +196,26 @@ export function openMysql(): MysqlConn {
     prepare(sql: string): PreparedStatement {
       const text = String(sql || '');
       return {
-        async get(...params: SqlParam[]) {
+        async get(...params: unknown[]) {
           const rows = asRows(await runUnsafe(text, params));
           return rows[0];
         },
-        async all(...params: SqlParam[]) {
+        async all(...params: unknown[]) {
           return asRows(await runUnsafe(text, params));
         },
-        async run(...params: SqlParam[]) {
+        async run(...params: unknown[]) {
           return asRun(await runUnsafe(text, params));
         },
       };
     },
-    async get(sql: string, ...params: SqlParam[]) {
+    async get(sql: string, ...params: unknown[]) {
       const rows = asRows(await runUnsafe(String(sql || ''), params));
       return rows[0];
     },
-    async all(sql: string, ...params: SqlParam[]) {
+    async all(sql: string, ...params: unknown[]) {
       return asRows(await runUnsafe(String(sql || ''), params));
     },
-    async run(sql: string, ...params: SqlParam[]) {
+    async run(sql: string, ...params: unknown[]) {
       return asRun(await runUnsafe(String(sql || ''), params));
     },
     async close() {},

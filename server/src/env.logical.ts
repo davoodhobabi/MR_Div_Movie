@@ -36,5 +36,7 @@ export function catalogDataDir() {
   }
   const localPrivate = path.join(PROJECT_ROOT, 'private');
   if (fs.existsSync(localPrivate)) return localPrivate;
+  const parentPrivate = path.join(PROJECT_ROOT, '..', 'private');
+  if (fs.existsSync(parentPrivate)) return parentPrivate;
   return path.join(SIBLING_APP_ROOT, 'private');
 }

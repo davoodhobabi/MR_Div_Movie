@@ -7,7 +7,7 @@ export const browseFilterStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    zIndex: 'auto',
+    zIndex: 0,
   },
   searchFlex: {
     flex: 1,
@@ -19,7 +19,7 @@ export const browseFilterStyles = StyleSheet.create({
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: spacing.sm,
-    zIndex: 'auto',
+    zIndex: 0,
   },
   open: {
     width: 58,
@@ -36,7 +36,7 @@ export const browseFilterStyles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   scrim: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(7, 8, 12, 0.72)',
   },
   backdropTap: {
@@ -78,15 +78,15 @@ export const browseFilterStyles = StyleSheet.create({
   section: {
     gap: spacing.sm,
     marginBottom: spacing.md,
-    zIndex: 'auto',
+    zIndex: 0,
   },
   sectionInline: {
     marginBottom: 0,
-    zIndex: 'auto',
+    zIndex: 0,
   },
   menuWrap: {
     position: 'relative',
-    zIndex: 'auto',
+    zIndex: 0,
   },
   menuWrapInline: {
     width: 180,
@@ -99,7 +99,7 @@ export const browseFilterStyles = StyleSheet.create({
     zIndex: 25,
   },
   menuDismiss: {
-    position: 'fixed',
+    position: 'fixed' as 'absolute',
     top: 0,
     right: 0,
     bottom: 0,
@@ -107,12 +107,12 @@ export const browseFilterStyles = StyleSheet.create({
     zIndex: 20,
   },
   menuDismissSheet: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     zIndex: 20,
   },
   menuSheetBody: {
     position: 'relative',
-    zIndex: 'auto',
+    zIndex: 0,
   },
   menuButton: {
     minHeight: 48,

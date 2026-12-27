@@ -1,3 +1,4 @@
+import type { MysqlConn } from '../db/mysql.type.ts';
 import { openMysql } from '../db/mysql.logical.ts';
 import { catalogDataDir } from '../env.logical.ts';
 import * as crypto from 'node:crypto';
@@ -27,15 +28,15 @@ function secret() {
   return created;
 }
 
-function sha256(value) {
+function sha256(value: unknown) {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
 }
 
-function hashOtp(phone, code) {
+function hashOtp(phone: string, code: string) {
   return crypto.createHmac('sha256', secret()).update(`${phone}:${code}`).digest('hex');
 }
 
-function hashesEqual(left, right) {
+function hashesEqual(left: unknown, right: unknown) {
   const a = Buffer.from(String(left));
   const b = Buffer.from(String(right));
   if (a.length !== b.length) return false;
@@ -46,7 +47,7 @@ function randomToken() {
   return crypto.randomBytes(32).toString('base64url');
 }
 
-let database;
+let database: MysqlConn | undefined;
 
 async function ensureAuthDb() {
   return await db();
@@ -118,15 +119,26 @@ async function db() {
     CREATE INDEX IF NOT EXISTS rate_events_bucket_at ON rate_events (bucket, at);
   `);
   await migrateUsers(conn);
+  await ensureProfileColumns(conn);
   database = conn;
   return database;
 }
 
-async function migrateUsers(conn) {
+async function ensureProfileColumns(conn: MysqlConn) {
   const cols = await conn.all('PRAGMA table_info(users)');
-  const phone = cols.find((col) => String(col.name).toLowerCase() === 'phone');
-  const hasEmail = cols.some((col) => String(col.name).toLowerCase() === 'email');
-  const hasHash = cols.some((col) => String(col.name).toLowerCase() === 'password_hash');
+  const names = new Set(cols.map((col: Record<string, unknown>) => String(col.name).toLowerCase()));
+  if (!names.has('display_name')) await conn.exec('ALTER TABLE users ADD COLUMN display_name VARCHAR(120)');
+  if (!names.has('age')) await conn.exec('ALTER TABLE users ADD COLUMN age INT');
+  if (!names.has('favorite_genre')) await conn.exec('ALTER TABLE users ADD COLUMN favorite_genre TEXT');
+  else await conn.exec('ALTER TABLE users MODIFY COLUMN favorite_genre TEXT');
+  if (!names.has('favorite_ids')) await conn.exec('ALTER TABLE users ADD COLUMN favorite_ids TEXT');
+}
+
+async function migrateUsers(conn: MysqlConn) {
+  const cols = await conn.all('PRAGMA table_info(users)');
+  const phone = cols.find((col: any) => String(col.name).toLowerCase() === 'phone');
+  const hasEmail = cols.some((col: any) => String(col.name).toLowerCase() === 'email');
+  const hasHash = cols.some((col: any) => String(col.name).toLowerCase() === 'password_hash');
   if (phone && Number(phone.notnull) === 1) {
     await conn.exec('BEGIN IMMEDIATE');
     try {
@@ -147,7 +159,7 @@ async function migrateUsers(conn) {
       await conn.exec('DROP TABLE users');
       await conn.exec('ALTER TABLE users_next RENAME TO users');
       await conn.exec('COMMIT');
-    } catch (err) {
+    } catch (err: any) {
       try {
         await conn.exec('ROLLBACK');
       } catch {
@@ -164,13 +176,13 @@ async function migrateUsers(conn) {
 
 let dummyPasswordHash = '';
 
-function hashPassword(password) {
+function hashPassword(password: string) {
   const salt = crypto.randomBytes(16);
   const hash = crypto.scryptSync(password, salt, 32, { N: 16384, r: 8, p: 1 });
   return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
 }
 
-function verifyPassword(password, stored) {
+function verifyPassword(password: string, stored: unknown) {
   const parts = String(stored || '').split('$');
   if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
   const salt = Buffer.from(parts[1], 'hex');
@@ -181,12 +193,12 @@ function verifyPassword(password, stored) {
   return crypto.timingSafeEqual(hash, expected);
 }
 
-async function countBucket(bucket, since) {
+async function countBucket(bucket: string, since: string | number) {
   const row =await (await db()).get('SELECT COUNT(*) AS n FROM rate_events WHERE bucket = ? AND at >= ?', bucket, since);
   return row ? Number(row.n) : 0;
 }
 
-async function reserve(buckets) {
+async function reserve(buckets: Array<{ key: string; windowMs: number; max: number }>) {
   const now = Date.now();
   const conn = await db();
   await conn.exec('BEGIN IMMEDIATE');
@@ -202,7 +214,7 @@ async function reserve(buckets) {
     for (const bucket of buckets) await insert.run(bucket.key, now);
     await conn.exec('COMMIT');
     return true;
-  } catch (err) {
+  } catch (err: any) {
     try {
       await conn.exec('ROLLBACK');
     } catch {
@@ -212,7 +224,7 @@ async function reserve(buckets) {
   }
 }
 
-async function reserveSms(phone, ip) {
+async function reserveSms(phone: string, ip: string) {
   return await reserve([
     { key: `sms:phone:${phone}:60`, windowMs: 60_000, max: 1 },
     { key: `sms:phone:${phone}:3600`, windowMs: 3_600_000, max: 5 },
@@ -223,18 +235,18 @@ async function reserveSms(phone, ip) {
   ]);
 }
 
-async function reserveOtpProbe(ip) {
+async function reserveOtpProbe(ip: string) {
   return await reserve([
     { key: `sms:ip:${ip}:60`, windowMs: 60_000, max: 5 },
     { key: `sms:ip:${ip}:3600`, windowMs: 3_600_000, max: 30 },
   ]);
 }
 
-async function reserveRegister(ip) {
+async function reserveRegister(ip: string) {
   return await reserve([{ key: `register:ip:${ip}:3600`, windowMs: 3_600_000, max: 10 }]);
 }
 
-async function loginBlocked(email, ip) {
+async function loginBlocked(email: string, ip: string) {
   const now = Date.now();
   return (
     await countBucket(`login:fail:${email}`, now - 900_000) >= 8 ||
@@ -242,22 +254,22 @@ async function loginBlocked(email, ip) {
   );
 }
 
-async function recordLoginFailure(email, ip) {
+async function recordLoginFailure(email: string, ip: string) {
   const now = Date.now();
   const insert =await (await db()).prepare('INSERT INTO rate_events (bucket, at) VALUES (?, ?)');
   await insert.run(`login:fail:${email}`, now);
   await insert.run(`login:fail:ip:${ip}`, now);
 }
 
-async function reservePair(ip) {
+async function reservePair(ip: string) {
   return await reserve([{ key: `pair:ip:${ip}:60`, windowMs: 60_000, max: 10 }]);
 }
 
-async function reservePairPoll(ip) {
+async function reservePairPoll(ip: string) {
   return await reserve([{ key: `pair:poll:${ip}:60`, windowMs: 60_000, max: 90 }]);
 }
 
-async function reservePairApprove(ip, userId) {
+async function reservePairApprove(ip: string, userId: string) {
   return await reserve([
     { key: `pair:approve:ip:${ip}:60`, windowMs: 60_000, max: 15 },
     { key: `pair:approve:user:${userId}:3600`, windowMs: 3_600_000, max: 40 },
@@ -268,7 +280,7 @@ function makeOtpCode() {
   return String(crypto.randomInt(0, 100_000)).padStart(5, '0');
 }
 
-async function saveOtp(phone, code) {
+async function saveOtp(phone: string, code: string) {
   const now = Date.now();
  await (await db()).run(`INSERT INTO otp_codes (phone, code_hash, expires_at, created_at)
        VALUES (?, ?, ?, ?)
@@ -278,12 +290,12 @@ async function saveOtp(phone, code) {
          created_at = excluded.created_at`, phone, hashOtp(phone, code), now + OTP_TTL_MS, now);
 }
 
-async function phoneLocked(phone) {
+async function phoneLocked(phone: string) {
   const guard =await (await db()).get('SELECT locked_until FROM phone_guards WHERE phone = ?', phone);
   return Boolean(guard && Number(guard.locked_until) > Date.now());
 }
 
-async function registerOtpFailure(phone) {
+async function registerOtpFailure(phone: string) {
   const now = Date.now();
   const guard =await (await db()).get('SELECT failures, locked_until FROM phone_guards WHERE phone = ?', phone);
   const failures = (guard ? Number(guard.failures) : 0) + 1;
@@ -297,14 +309,14 @@ async function registerOtpFailure(phone) {
   return lockedUntil;
 }
 
-async function clearOtpFailure(phone) {
+async function clearOtpFailure(phone: string) {
  await (await db()).run(`INSERT INTO phone_guards (phone, failures, locked_until)
        VALUES (?, 0, 0)
        ON CONFLICT(phone) DO UPDATE SET failures = 0, locked_until = 0`, phone);
  await (await db()).run('DELETE FROM otp_codes WHERE phone = ?', phone);
 }
 
-async function checkOtp(phone, code) {
+async function checkOtp(phone: string, code: string) {
   if (await phoneLocked(phone)) return { status: 'locked' };
   const row =await (await db()).get('SELECT code_hash, expires_at FROM otp_codes WHERE phone = ?', phone);
   const presented = hashOtp(phone, code);
@@ -318,7 +330,7 @@ async function checkOtp(phone, code) {
   return { status: 'ok' };
 }
 
-async function upsertUser(phone) {
+async function upsertUser(phone: string) {
   const existing =await (await db()).get('SELECT id FROM users WHERE phone = ?', phone);
   if (existing) return existing.id;
   const id = crypto.randomUUID();
@@ -326,28 +338,28 @@ async function upsertUser(phone) {
   return id;
 }
 
-async function createAccount(email, password) {
+async function createAccount(email: string, password: string) {
   const existing =await (await db()).get('SELECT id FROM users WHERE email = ?', email);
   if (existing) return { status: 'exists' };
   const id = crypto.randomUUID();
   try {
    await (await db()).run('INSERT INTO users (id, phone, email, password_hash, created_at) VALUES (?, NULL, ?, ?, ?)', id, email, hashPassword(password), Date.now());
-  } catch (err) {
+  } catch (err: any) {
     if (String(err && err.message).includes('UNIQUE')) return { status: 'exists' };
     throw err;
   }
   return { status: 'ok', id };
 }
 
-async function authenticate(email, password) {
+async function authenticate(email: string, password: string) {
   if (!dummyPasswordHash) dummyPasswordHash = hashPassword('not-a-real-password');
   const user =await (await db()).get('SELECT id, password_hash FROM users WHERE email = ?', email);
   const ok = verifyPassword(password, user && user.password_hash ? user.password_hash : dummyPasswordHash);
   if (!user || !user.password_hash || !ok) return null;
-  return user.id;
+  return String(user.id);
 }
 
-async function saveRefresh(userId) {
+async function saveRefresh(userId: string) {
   const token = randomToken();
   const now = Date.now();
  await (await db()).run(`INSERT INTO refresh_tokens (token_hash, user_id, expires_at, revoked_at, created_at)
@@ -355,7 +367,7 @@ async function saveRefresh(userId) {
   return token;
 }
 
-async function rotateRefresh(rawToken) {
+async function rotateRefresh(rawToken: string) {
   const hash = sha256(rawToken);
   const row =await (await db()).get('SELECT user_id, expires_at, revoked_at FROM refresh_tokens WHERE token_hash = ?', hash);
   if (!row) return null;
@@ -377,7 +389,7 @@ async function rotateRefresh(rawToken) {
     await conn.run(`INSERT INTO refresh_tokens (token_hash, user_id, expires_at, revoked_at, created_at)
          VALUES (?, ?, ?, NULL, ?)`, sha256(next), row.user_id, now + REFRESH_TTL_MS, now);
     await conn.exec('COMMIT');
-  } catch (err) {
+  } catch (err: any) {
     try {
       await conn.exec('ROLLBACK');
     } catch {
@@ -388,7 +400,7 @@ async function rotateRefresh(rawToken) {
   return { token: next, userId: row.user_id };
 }
 
-async function revokeRefresh(rawToken) {
+async function revokeRefresh(rawToken: string) {
   if (!rawToken) return;
  await (await db()).run('UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL', Date.now(), sha256(rawToken));
 }
@@ -412,7 +424,7 @@ async function createPair() {
     }
     await conn.exec('ROLLBACK');
     return null;
-  } catch (err) {
+  } catch (err: any) {
     try {
       await conn.exec('ROLLBACK');
     } catch {
@@ -422,7 +434,7 @@ async function createPair() {
   }
 }
 
-async function approvePair(code, userId) {
+async function approvePair(code: string, userId: string) {
   const now = Date.now();
   const updated =await (await db()).run(`UPDATE device_pairs
        SET user_id = ?, approved_at = ?
@@ -433,7 +445,7 @@ async function approvePair(code, userId) {
   return updated.changes === 1;
 }
 
-async function consumePair(code) {
+async function consumePair(code: string) {
   const hash = sha256(code);
   const row =await (await db()).get('SELECT user_id, expires_at, approved_at, consumed_at FROM device_pairs WHERE code_hash = ?', hash);
   if (!row) return { status: 'expired' };
@@ -447,13 +459,13 @@ async function consumePair(code) {
   return { status: 'ok', userId: row.user_id };
 }
 
-async function listProgress(userId) {
+async function listProgress(userId: string) {
   return await (await db()).all(`SELECT imdb_id, uri, source_key, source_title, edition, referer,
               position, duration, episode_index, episode_count, updated_at
        FROM progress WHERE user_id = ? ORDER BY updated_at DESC LIMIT 30`, userId);
 }
 
-async function saveProgress(userId, entry) {
+async function saveProgress(userId: string, entry: Record<string, unknown>) {
  await (await db()).run(`INSERT INTO progress (
          user_id, imdb_id, uri, source_key, source_title, edition, referer,
          position, duration, episode_index, episode_count, updated_at
@@ -482,16 +494,16 @@ async function saveProgress(userId, entry) {
       entry.updatedAt,);
 }
 
-async function deleteProgress(userId, imdbId) {
+async function deleteProgress(userId: string, imdbId: string) {
  await (await db()).run('DELETE FROM progress WHERE user_id = ? AND imdb_id = ?', userId, imdbId);
 }
 
-async function listFavorites(userId) {
+async function listFavorites(userId: string) {
   return await (await db()).all(`SELECT imdb_id, created_at FROM favorites
        WHERE user_id = ? ORDER BY created_at DESC LIMIT 500`, userId);
 }
 
-async function saveFavorite(userId, imdbId) {
+async function saveFavorite(userId: string, imdbId: string) {
   const conn = await db();
   const existing = await conn.get('SELECT 1 AS n FROM favorites WHERE user_id = ? AND imdb_id = ?', userId, imdbId);
   if (existing) return true;
@@ -501,8 +513,93 @@ async function saveFavorite(userId, imdbId) {
   return true;
 }
 
-async function deleteFavorite(userId, imdbId) {
+async function deleteFavorite(userId: string, imdbId: string) {
  await (await db()).run('DELETE FROM favorites WHERE user_id = ? AND imdb_id = ?', userId, imdbId);
+}
+
+function parseFavoriteIds(raw: unknown) {
+  if (typeof raw !== 'string' || !raw.trim()) return [] as string[];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const ids: string[] = [];
+    for (const value of parsed) {
+      const id = typeof value === 'string' ? value.trim() : '';
+      if (!/^tt\d{5,}$/i.test(id) || ids.includes(id)) continue;
+      ids.push(id);
+      if (ids.length >= 5) break;
+    }
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
+function cleanGenre(value: unknown) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/\s+/g, ' ').trim().slice(0, 64);
+}
+
+function parseFavoriteGenres(raw: unknown) {
+  if (typeof raw !== 'string' || !raw.trim()) return [] as string[];
+  const text = raw.trim();
+  try {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed)) {
+      const genres: string[] = [];
+      for (const value of parsed) {
+        const genre = cleanGenre(value);
+        if (!genre || genres.includes(genre)) continue;
+        genres.push(genre);
+        if (genres.length >= 5) break;
+      }
+      return genres;
+    }
+  } catch {
+    const genre = cleanGenre(text);
+    return genre ? [genre] : [];
+  }
+  const genre = cleanGenre(text);
+  return genre ? [genre] : [];
+}
+
+async function getUser(userId: string) {
+  return await (await db()).get(
+    'SELECT id, email, phone, display_name FROM users WHERE id = ?',
+    userId,
+  );
+}
+
+async function getProfile(userId: string) {
+  const row = await (await db()).get(
+    'SELECT display_name, age, favorite_genre, favorite_ids FROM users WHERE id = ?',
+    userId,
+  );
+  if (!row) return null;
+  const age = Number(row.age);
+  return {
+    name: typeof row.display_name === 'string' ? row.display_name : '',
+    age: Number.isInteger(age) && age > 0 ? age : null,
+    favoriteGenres: parseFavoriteGenres(row.favorite_genre),
+    favoriteIds: parseFavoriteIds(row.favorite_ids),
+  };
+}
+
+async function saveProfile(
+  userId: string,
+  profile: { name: string; age: number; favoriteGenres: string[]; favoriteIds: string[] },
+) {
+  await (await db()).run(
+    `UPDATE users
+     SET display_name = ?, age = ?, favorite_genre = ?, favorite_ids = ?
+     WHERE id = ?`,
+    profile.name,
+    profile.age,
+    JSON.stringify(profile.favoriteGenres),
+    JSON.stringify(profile.favoriteIds),
+    userId,
+  );
+  return getProfile(userId);
 }
 
 export {
@@ -534,4 +631,7 @@ export {
   listFavorites,
   saveFavorite,
   deleteFavorite,
+  getUser,
+  getProfile,
+  saveProfile,
 };

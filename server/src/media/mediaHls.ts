@@ -1,3 +1,4 @@
+import type { CompatRequest, CompatResponse } from '../http/http.type.ts';
 import { runCaptured } from '../proc/proc.logical.ts';
 import { allowedTarget,
   getFfmpegPath,
@@ -20,14 +21,14 @@ const encodePools = new Map();
 const BUFFER_AHEAD_SECONDS = 20;
 const ENCODE_SLOTS = 2;
 
-function sendJson(res, status, body) {
+function sendJson(res: CompatResponse, status: number, body: unknown) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(body));
 }
 
-function requestUrl(req) {
+function requestUrl(req: CompatRequest) {
   const raw = req.url || '/';
   if (/^https?:\/\//i.test(raw)) return new URL(raw);
   const host = req.headers.host || 'localhost';
@@ -37,7 +38,7 @@ function requestUrl(req) {
 const META_DIR = path.join(import.meta.dir, '..', '..', 'tmp', 'hls-meta');
 const SEG_DIR = path.join(import.meta.dir, '..', '..', 'tmp', 'hls-seg');
 
-function saveMeta(session) {
+function saveMeta(session: any) {
   try {
     fs.mkdirSync(META_DIR, { recursive: true });
     fs.writeFileSync(
@@ -56,7 +57,7 @@ function saveMeta(session) {
   }
 }
 
-function loadMeta(id) {
+function loadMeta(id: string) {
   try {
     const data = JSON.parse(fs.readFileSync(path.join(META_DIR, `${id}.json`), 'utf8'));
     if (!data || !data.target || !data.duration || !data.stepMs) return null;
@@ -66,11 +67,11 @@ function loadMeta(id) {
   }
 }
 
-function diskSegment(id, index) {
+function diskSegment(id: string, index: number) {
   return path.join(SEG_DIR, id, `v10-${index}.ts`);
 }
 
-function readDiskSegment(id, index) {
+function readDiskSegment(id: string, index: number) {
   try {
     const file = diskSegment(id, index);
     if (!fs.existsSync(file)) return null;
@@ -81,7 +82,7 @@ function readDiskSegment(id, index) {
   }
 }
 
-function writeDiskSegment(id, index, body) {
+function writeDiskSegment(id: string, index: number, body: unknown) {
   if (index > 1) return;
   try {
     const dir = path.join(SEG_DIR, id);
@@ -90,11 +91,11 @@ function writeDiskSegment(id, index, body) {
       const stale = path.join(dir, `${version}-${index}.ts`);
       if (fs.existsSync(stale)) fs.unlinkSync(stale);
     }
-    fs.writeFileSync(diskSegment(id, index), body);
+    fs.writeFileSync(diskSegment(id, index), body as Buffer);
   } catch {
   }
 }
-function remember(key, body) {
+function remember(key: string, body: unknown) {
   segmentCache.set(key, body);
   while (segmentCache.size > 12) {
     const oldest = segmentCache.keys().next().value;
@@ -102,15 +103,15 @@ function remember(key, body) {
   }
 }
 
-function segmentCount(session) {
+function segmentCount(session: any) {
   return Math.max(1, Math.ceil((session.duration * 1000) / session.stepMs));
 }
 
-function segmentStart(session, index) {
+function segmentStart(session: any, index: number) {
   return (index * session.stepMs) / 1000;
 }
 
-function playlistFor(session, mediaToken) {
+function playlistFor(session: any, mediaToken: string) {
   const count = segmentCount(session);
   const root = mediaToken ? '/api/v2/media-hls' : HLS_PATH;
   const suffix = mediaToken ? `?mt=${encodeURIComponent(mediaToken)}` : '';
@@ -149,7 +150,7 @@ function segmentHttpInputOpts() {
   ];
 }
 
-function segmentInputHead(session, start, inputUrl, headerBlock) {
+function segmentInputHead(session: any, start: number, inputUrl: string, headerBlock: string) {
   const preroll = start > 0 ? Math.min(5, start) : 0;
   const inputSeek = Math.max(0, start - preroll);
   const outputSeek = start - inputSeek;
@@ -174,7 +175,7 @@ function segmentInputHead(session, start, inputUrl, headerBlock) {
   ];
 }
 
-function segmentInputHeadFast(session, start, inputUrl, headerBlock) {
+function segmentInputHeadFast(session: any, start: number, inputUrl: string, headerBlock: string) {
   return [
     '-hide_banner',
     '-loglevel',
@@ -208,7 +209,7 @@ function segmentMpegTail() {
   ];
 }
 
-function segmentMpegTailOffset(start) {
+function segmentMpegTailOffset(start: number) {
   const safeStart = Math.max(0, Number(start) || 0);
   const tail = [
     '-f',
@@ -227,21 +228,21 @@ function segmentMpegTailOffset(start) {
   return tail;
 }
 
-function segmentPtsSeconds(start) {
+function segmentPtsSeconds(start: number) {
   return Math.max(0, Number(start) || 0).toFixed(6);
 }
 
-function segmentTimelineVideo(start) {
+function segmentTimelineVideo(start: number) {
   const pts = segmentPtsSeconds(start);
   return ['-vf', `setpts=PTS-STARTPTS+${pts}/TB`];
 }
 
-function segmentTimelineAudio(start) {
+function segmentTimelineAudio(start: number) {
   const pts = segmentPtsSeconds(start);
   return ['-af', `asetpts=PTS-STARTPTS+${pts}/TB`];
 }
 
-function segmentVideoCopyArgs(session) {
+function segmentVideoCopyArgs(session: any) {
   const video = session.video;
   if (video === 'h264' || video === 'avc') {
     return ['-map', '0:v:0', '-c:v', 'copy', '-bsf:v', 'h264_mp4toannexb'];
@@ -249,7 +250,7 @@ function segmentVideoCopyArgs(session) {
   return null;
 }
 
-function segmentVideoEncodeArgs(session) {
+function segmentVideoEncodeArgs(session: any) {
   const gop = Math.max(24, Math.round((session.stepMs / 1000) * 24));
   return [
     '-c:v',
@@ -279,15 +280,15 @@ function segmentVideoEncodeArgs(session) {
   ];
 }
 
-function segmentVideoMapEncode(session, start) {
+function segmentVideoMapEncode(session: any, start: number) {
   return ['-map', '0:v:0', ...segmentTimelineVideo(start), ...segmentVideoEncodeArgs(session)];
 }
 
-function segmentVideoMapEncodePlain(session) {
+function segmentVideoMapEncodePlain(session: any) {
   return ['-map', '0:v:0', ...segmentVideoEncodeArgs(session)];
 }
 
-function segmentAudioArgs(session, audioIndex, mode, start) {
+function segmentAudioArgs(session: any, audioIndex: number, mode: string, start: number) {
   if (!session.audio || mode === 'silent') return ['-an'];
   if (
     mode === 'copy' &&
@@ -321,7 +322,7 @@ function segmentAudioArgs(session, audioIndex, mode, start) {
   ];
 }
 
-async function segmentAttemptList(session, start) {
+async function segmentAttemptList(session: any, start: number) {
     const { url: inputUrl, headers: headerBlock } = await ffmpegHttpsInput(session.target);
   const accurate = segmentInputHead(session, start, inputUrl, headerBlock);
   const fast = segmentInputHeadFast(session, start, inputUrl, headerBlock);
@@ -333,10 +334,10 @@ async function segmentAttemptList(session, start) {
   const vTimeline = segmentVideoMapEncode(session, start);
   const vCopy = segmentVideoCopyArgs(session);
   const heads = [fast, accurate];
-  const attempts = [];
+    const attempts: Array<{ argv: string[]; timeoutMs: number }> = [];
   const seen = new Set();
   const timeoutMs = start > 0.05 ? 150000 : 90000;
-  const add = (head, videoArgs, audioIndex, audioMode, tail, attemptTimeout) => {
+  const add = (head: any, videoArgs: any, audioIndex: number, audioMode: any, tail: any, attemptTimeout: any) => {
     const argv = [
       ...head,
       ...videoArgs,
@@ -374,7 +375,7 @@ async function segmentAttemptList(session, start) {
   return attempts;
 }
 
-function mpegtsHasAudio(body) {
+function mpegtsHasAudio(body: unknown) {
   if (!Buffer.isBuffer(body) || body.length < 376) return false;
   let pmtPid = -1;
   const limit = Math.min(body.length, 188 * 80);
@@ -427,8 +428,8 @@ function mpegtsHasAudio(body) {
   return false;
 }
 
-async function transcodeSegment(ffmpeg, session, start) {
-  const run = async (argv, timeoutMs) => {
+async function transcodeSegment(ffmpeg: string, session: any, start: number) {
+  const run = async (argv: any, timeoutMs: number) => {
     try {
       const result = await runCaptured([ffmpeg, ...argv], {
         timeoutMs,
@@ -443,7 +444,7 @@ async function transcodeSegment(ffmpeg, session, start) {
         );
       }
       return body;
-    } catch (err) {
+    } catch (err: any) {
       if (err instanceof Error && err.message === 'TOO_LARGE') {
         throw new Error('segment_too_large');
       }
@@ -458,7 +459,7 @@ async function transcodeSegment(ffmpeg, session, start) {
     for (const attempt of attempts) {
       try {
         return await run(attempt.argv, attempt.timeoutMs);
-      } catch (err) {
+      } catch (err: any) {
         last = err instanceof Error ? err : new Error(String(err));
       }
     }
@@ -470,7 +471,7 @@ async function transcodeSegment(ffmpeg, session, start) {
 
 const probeCache = new Map();
 
-function probeCached(ffmpeg, target) {
+function probeCached(ffmpeg: string, target: string): Promise<any> {
   const existing = probeCache.get(target);
   if (existing) return existing;
   const job = probeStreamsWithFallback(ffmpeg, target);
@@ -478,7 +479,7 @@ function probeCached(ffmpeg, target) {
   return job;
 }
 
-async function ensureSession(target, audioIndex) {
+async function ensureSession(target: string, audioIndex: number) {
   const requested = Number.isFinite(audioIndex) ? Math.max(0, audioIndex) : 0;
   const id = crypto
     .createHash('sha1')
@@ -495,17 +496,17 @@ async function ensureSession(target, audioIndex) {
         const error = new Error('FFMPEG_MISSING');
         throw error;
       }
-      const streams = await probeCached(ffmpeg, target);
+      const streams = (await probeCached(ffmpeg, target)) as any;
       const video = streams.video;
       const supported =
         video === 'h264' || video === 'avc' || video === 'hevc' || video === 'h265';
       if (!supported || !streams.duration) {
-        const error = new Error('CODEC');
+        const error = new Error('CODEC') as Error & { streams: unknown };
         error.streams = streams;
         throw error;
       }
       const tracks = Array.isArray(streams.audioTracks) ? streams.audioTracks : [];
-      const picked = tracks.some((track) => track.index === requested) ? requested : 0;
+      const picked = tracks.some((track: any) => track.index === requested) ? requested : 0;
       const session = {
         id,
         target,
@@ -533,11 +534,11 @@ async function ensureSession(target, audioIndex) {
   }
 }
 
-function loadSegment(session, index) {
+function loadSegment(session: any, index: number) {
   const start = segmentStart(session, index);
   if (start >= session.duration) return Promise.reject(new Error('SEGMENT'));
   const key = `${session.id}:${index}`;
-  const cached = segmentCache.get(key) || readDiskSegment(session.id, index);
+    const cached = segmentCache.get(key) || readDiskSegment(String(session.id), index);
   if (cached) {
     remember(key, cached);
     return Promise.resolve(cached);
@@ -546,10 +547,10 @@ function loadSegment(session, index) {
   if (pending) return pending;
   const ffmpeg = getFfmpegPath();
   if (!ffmpeg) return Promise.reject(new Error('FFMPEG_MISSING'));
-  const job = scheduleEncode(session.id, () =>
-    transcodeSegment(ffmpeg, session, start).then((body) => {
+  const job = scheduleEncode(String(session.id), () =>
+    transcodeSegment(ffmpeg, session, start).then((body: Buffer) => {
       remember(key, body);
-      writeDiskSegment(session.id, index, body);
+      writeDiskSegment(String(session.id), index, body);
       return body;
     }),
   ).finally(() => {
@@ -559,13 +560,13 @@ function loadSegment(session, index) {
   return job;
 }
 
-function scheduleEncode(sessionId, task) {
+function scheduleEncode(sessionId: string, task: () => Promise<unknown>) {
   let pool = encodePools.get(sessionId);
   if (!pool) {
     pool = { active: 0, queue: [] };
     encodePools.set(sessionId, pool);
   }
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve: any, reject: any) => {
     const start = () => {
       pool.active += 1;
       Promise.resolve()
@@ -583,7 +584,7 @@ function scheduleEncode(sessionId, task) {
   });
 }
 
-function prefetchAhead(session, index) {
+function prefetchAhead(session: any, index: number) {
   const count = Math.max(1, Math.ceil(BUFFER_AHEAD_SECONDS / (session.stepMs / 1000)));
   const last = segmentCount(session);
   for (let offset = 1; offset <= count; offset += 1) {
@@ -593,7 +594,7 @@ function prefetchAhead(session, index) {
   }
 }
 
-function sendPlaylist(req, res, session) {
+function sendPlaylist(req: CompatRequest, res: CompatResponse, session: any) {
   const raw = Buffer.from(playlistFor(session, req.dmovieMediaToken || ''));
   const gzip = /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''));
   const body = gzip ? zlib.gzipSync(raw) : raw;
@@ -609,15 +610,15 @@ function sendPlaylist(req, res, session) {
   res.end(body);
 }
 
-async function sendSegment(req, res, session, index) {
+async function sendSegment(req: CompatRequest, res: CompatResponse, session: any, index: number) {
   if (!session.stepMs || segmentStart(session, index) >= session.duration) {
     sendJson(res, 404, { error: 'SEGMENT' });
     return;
   }
-  let body;
+  let body: Buffer;
   try {
-    body = await loadSegment(session, index);
-  } catch (err) {
+    body = (await loadSegment(session, index)) as Buffer;
+  } catch (err: any) {
     sendJson(res, 502, {
       error: 'SEGMENT_FAIL',
       detail: err instanceof Error ? err.message : 'segment',
@@ -638,7 +639,7 @@ async function sendSegment(req, res, session, index) {
   res.end(body);
 }
 
-async function servePlaylistForTarget(req, res, target) {
+async function servePlaylistForTarget(req: CompatRequest, res: CompatResponse, target: string) {
   try {
     const parsed = requestUrl(req);
     const requested = Number(parsed.searchParams.get('audio'));
@@ -657,12 +658,12 @@ async function servePlaylistForTarget(req, res, target) {
       .then(() => prefetchAhead(session, 0))
       .catch(() => {});
     sendPlaylist(req, res, session);
-  } catch (err) {
+  } catch (err: any) {
     if (err instanceof Error && err.message === 'CODEC') {
       sendJson(res, 415, {
         error: 'CODEC',
-        video: err.streams?.video,
-        audio: err.streams?.audio,
+        video: (err as Error & { streams?: { video?: string; audio?: string } }).streams?.video,
+        audio: (err as Error & { streams?: { video?: string; audio?: string } }).streams?.audio,
       });
       return;
     }
@@ -673,7 +674,7 @@ async function servePlaylistForTarget(req, res, target) {
   }
 }
 
-async function handleMediaHls(req, res) {
+async function handleMediaHls(req: CompatRequest, res: CompatResponse) {
   const parsed = requestUrl(req);
   const fileMatch = FILE_PATH.exec(parsed.pathname);
   if (

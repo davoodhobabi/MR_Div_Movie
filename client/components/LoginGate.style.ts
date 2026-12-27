@@ -67,6 +67,21 @@ export const styles = StyleSheet.create({
     fontSize: 18,
     textAlign: 'left',
   },
+  passwordWrap: {
+    position: 'relative',
+    justifyContent: 'center',
+  },
+  passwordInput: {
+    paddingRight: 48,
+  },
+  passwordToggle: {
+    position: 'absolute',
+    right: 8,
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   button: {
     backgroundColor: colors.accent,
     borderRadius: radii.button,
@@ -117,7 +132,7 @@ export const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheetScrim: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(7, 8, 12, 0.72)',
   },
   sheetTap: {
