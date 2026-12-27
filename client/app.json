@@ -1,0 +1,96 @@
+{
+  "expo": {
+    "name": "MrDiv_Movie",
+    "slug": "DMovie",
+    "version": "1.0.57",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "dmovie",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#000000"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.dmovie.app",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "UISupportedInterfaceOrientations": [
+          "UIInterfaceOrientationPortrait",
+          "UIInterfaceOrientationPortraitUpsideDown",
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ]
+      }
+    },
+    "android": {
+      "package": "com.dmovie.app",
+      "versionCode": 10057,
+      "adaptiveIcon": {
+        "backgroundColor": "#000000",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "banner": "./assets/tv-banner.png",
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-dev-client",
+      [
+        "expo-video",
+        {
+          "supportsBackgroundPlayback": false,
+          "supportsPictureInPicture": true
+        }
+      ],
+      "expo-font",
+      "expo-file-system",
+      "./plugins/withFfmpegDecoders.js",
+      "./plugins/withOkHttpUserAgent.js",
+      "./plugins/withAndroidNavInset.js",
+      "./plugins/withAndroidTv.js",
+      "./plugins/withTapsell.js",
+      "expo-sqlite",
+      [
+        "expo-screen-orientation",
+        {
+          "initialOrientation": "PORTRAIT_UP"
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#000000",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "dark": {
+            "backgroundColor": "#000000",
+            "image": "./assets/splash-icon.png"
+          }
+        }
+      ],
+      "expo-image",
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "برای ورود دستگاه دیگر، دوربین کد را اسکن می‌کند.",
+          "recordAudioAndroid": false
+        }
+      ]
+    ]
+  },
+  "react-native-tapsell-mediation": {
+    "AutoInit": false
+  }
+}

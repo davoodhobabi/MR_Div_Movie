@@ -1,0 +1,7 @@
+node_modules/
+.env
+.env*.local
+tmp/
+vendor/
+*.log
+.DS_Store

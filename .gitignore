@@ -4,14 +4,14 @@
 node_modules/
 
 # Expo
-.expo/
-dist/
+client/.expo/
+client/dist/
 web-build/
 # Host deploy package: keep Node sources in git; ignore build output + ffmpeg binary
-host/dist/
-host/vendor/
-host/tmp/
-host/downloads/*.apk
+server/host/dist/
+server/host/vendor/
+server/host/tmp/
+server/host/downloads/*.apk
 expo-env.d.ts
 
 # Native
@@ -19,9 +19,9 @@ expo-env.d.ts
 *.orig.*
 *.jks
 *.keystore
-!android/app/debug.keystore
-android/keystore.properties
-android/app/release.keystore
+!client/android/app/debug.keystore
+client/android/keystore.properties
+client/android/app/release.keystore
 *.p8
 *.p12
 *.key
@@ -44,24 +44,29 @@ yarn-error.*
 .env*.local
 .deploy-ftp.json
 .deploy-ssh.json
+server/.deploy-ftp.json
+server/.deploy-ssh.json
 
 # typescript
 *.tsbuildinfo
 
 # generated native folders
-/ios
-/android
-.gradle-home/
+client/ios
+client/android
+client/.gradle-home/
 
 # local HLS remux cache
-lib/catalog/tmp/
+server/lib/catalog/tmp/
+client/lib/catalog/tmp/
 
-.tmp-py/
+client/.tmp-py/
 *.apk
-lib/catalog/data/.enrich-wikidata.json
+client/lib/catalog/data/.enrich-wikidata.json
 
 # local release artifacts (android / tv / web builds)
-releases/
+client/releases/
 
 # Catalog SQLite lives outside the host deploy folder.
-/private/
+server/private/
+server/tmp/
+server/vendor/

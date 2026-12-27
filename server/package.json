@@ -1,0 +1,35 @@
+{
+  "name": "dmovie-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun src/index.ts",
+    "dev": "bun --watch src/index.ts",
+    "check": "bun src/jobs/checkLocal.ts",
+    "db:migrate": "bun src/jobs/migrate.ts",
+    "db:status": "bun src/jobs/migrate.ts --status",
+    "db:copy-sqlite": "bun src/jobs/copySqliteToMysql.ts",
+    "db:copy-sqlite:dry": "bun src/jobs/copySqliteToMysql.ts --dry-run",
+    "catalog:update": "bun src/jobs/updateCatalog.ts",
+    "catalog:persian": "bun src/jobs/updateCatalog.ts --persian-only",
+    "catalog:fill-fresh": "bun src/jobs/fillFresh.ts",
+    "catalog:remote": "node scripts/remote-catalog.cjs update",
+    "catalog:remote:restart": "node scripts/remote-catalog.cjs restart",
+    "catalog:remote:version": "node scripts/remote-catalog.cjs version",
+    "host:remote:npm": "node scripts/remote-catalog.cjs npm-install",
+    "host:ffmpeg": "node scripts/ensure-host-ffmpeg.cjs",
+    "setup:ssh": "node scripts/setup-ssh-once.cjs",
+    "deploy": "node scripts/deploy-site.cjs",
+    "deploy:site": "node scripts/deploy-site.cjs",
+    "deploy:dry": "node scripts/deploy-site.cjs --dry-run --skip-ffmpeg --skip-export",
+    "deploy:web": "node scripts/deploy-web-ftp.cjs",
+    "deploy:web:skip-export": "node scripts/deploy-web-ftp.cjs --skip-export",
+    "deploy:host": "node scripts/ensure-host-ffmpeg.cjs && node scripts/deploy-host-ftp.cjs",
+    "deploy:host-deps": "node scripts/ftp-upload-host-deps.cjs"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "~5.9.2"
+  }
+}
