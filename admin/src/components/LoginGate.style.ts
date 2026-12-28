@@ -30,6 +30,15 @@ export const styles: Record<string, CSSProperties> = {
   passwordWrap: {
     position: 'relative',
   },
+  usernameInput: {
+    width: '100%',
+    background: colors.surfaceElevated,
+    color: colors.text,
+    border: `1px solid ${colors.border}`,
+    borderRadius: 12,
+    padding: '12px 14px',
+    boxSizing: 'border-box',
+  },
   input: {
     width: '100%',
     background: colors.surfaceElevated,

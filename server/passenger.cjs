@@ -46,6 +46,7 @@ const child = spawn(bunPath(), [path.join(ROOT, 'src', 'index.ts')], {
     BUN_PATH: bunPath(),
     DMOVIE_LISTEN_UNIX: SOCK,
     DMOVIE_DIST: path.join(ROOT, 'dist'),
+    DMOVIE_ADMIN_DIST: path.join(ROOT, 'admin'),
   },
   stdio: 'inherit',
 });

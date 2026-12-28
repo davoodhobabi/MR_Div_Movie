@@ -28,3 +28,11 @@ export type SavedResume = {
   uri: string;
   at: number;
 };
+
+export type ResumeAtForSourceChange = {
+  playing: boolean;
+  keepPosition: boolean;
+  currentTime: number;
+  saved: SavedResume | null;
+  nextUri: string;
+};

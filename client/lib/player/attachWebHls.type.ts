@@ -6,3 +6,8 @@ export type AttachWebHlsHooks = {
 export type HlsFragState = {
   streamController?: { fragCurrent?: { start?: number } };
 };
+
+export type BufferedRange = {
+  start: number;
+  end: number;
+};

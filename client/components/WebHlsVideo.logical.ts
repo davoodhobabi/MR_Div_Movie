@@ -1,4 +1,6 @@
+import type { MutableRefObject } from 'react';
 import type { VideoPlayer } from 'expo-video';
+import { withoutMediaToken } from '../lib/auth/memory';
 import { attachWebHls } from '../lib/player/attachWebHls';
 import type { AttachWebHlsHooks } from '../lib/player/attachWebHls.type';
 import { silenceWebSubtitles } from '../lib/player/webSubtitleTracks';
@@ -15,6 +17,20 @@ export function domVideoStyle(contentFit: 'contain' | 'cover' | 'fill') {
     height: '100%',
     objectFit: contentFit,
   } as Record<string, unknown>;
+}
+
+export function webHlsStreamIdentity(streamUrl: string) {
+  return withoutMediaToken(streamUrl);
+}
+
+export function rememberPlaybackTime(
+  video: HTMLVideoElement,
+  pendingSeekRef: MutableRefObject<number>,
+) {
+  const current = video.currentTime;
+  if (Number.isFinite(current) && current > 1 && current > pendingSeekRef.current) {
+    pendingSeekRef.current = current;
+  }
 }
 
 export function bindWebHlsStream(

@@ -3,7 +3,10 @@ import type { CheckRun, ChecksPayload, InboxItem, InboxPayload, PushSendResult, 
 const TOKEN_KEY = 'dmovie.admin.token';
 
 export function apiOrigin() {
-  return String(import.meta.env.VITE_API_ORIGIN || 'http://127.0.0.1:3000').replace(/\/$/, '');
+  const configured = String(import.meta.env.VITE_API_ORIGIN || '').trim();
+  if (configured) return configured.replace(/\/$/, '');
+  if (import.meta.env.DEV) return 'http://127.0.0.1:3000';
+  return '';
 }
 
 export function readToken() {
@@ -23,12 +26,12 @@ async function parse(response: Response) {
   return { ok: response.ok, status: response.status, body };
 }
 
-export async function loginAdmin(password: string) {
+export async function loginAdmin(username: string, password: string) {
   const result = await parse(
     await fetch(`${apiOrigin()}/api/v2/admin/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password }),
+      body: JSON.stringify({ username, password }),
     }),
   );
   const token =

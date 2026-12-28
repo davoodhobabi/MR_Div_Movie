@@ -18,6 +18,10 @@ function adminSecret() {
   return String(process.env.SUPPORT_ADMIN_SECRET || '').trim();
 }
 
+function adminUsername() {
+  return String(process.env.ADMIN_PANEL_USERNAME || '').trim();
+}
+
 function adminPassword() {
   return String(process.env.ADMIN_PANEL_PASSWORD || process.env.SUPPORT_ADMIN_SECRET || '').trim();
 }
@@ -74,10 +78,18 @@ export async function handleAdmin(req: CompatRequest, res: CompatResponse) {
   try {
     if (req.method === 'POST' && route === '/api/admin/login') {
       const body = await readBody(req);
-      const password = typeof body.password === 'string' ? body.password : '';
+      const username = typeof body.username === 'string' ? body.username.trim() : '';
+      const password = typeof body.password === 'string' ? body.password.trim() : '';
+      const expectedUser = adminUsername();
       const expected = adminPassword();
       const token = adminSecret();
-      if (expected.length < 8 || token.length < 16 || password !== expected) {
+      if (
+        expectedUser.length < 3 ||
+        expected.length < 8 ||
+        token.length < 16 ||
+        username !== expectedUser ||
+        password !== expected
+      ) {
         sendJson(res, 401, { error: 'unauthorized' });
         return true;
       }

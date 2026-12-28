@@ -37,6 +37,14 @@ export function distRoot() {
   return path.join(SIBLING_APP_ROOT, 'dist');
 }
 
+export function adminDistRoot() {
+  const configured = String(process.env.DMOVIE_ADMIN_DIST || '').trim();
+  if (configured) return path.resolve(configured);
+  const localAdmin = path.join(PROJECT_ROOT, 'admin');
+  if (fs.existsSync(path.join(localAdmin, 'index.html'))) return localAdmin;
+  return path.join(PROJECT_ROOT, '..', 'admin', 'dist');
+}
+
 function cacheControlFor(filePath: string) {
   const base = path.basename(filePath);
   const ext = path.extname(filePath).toLowerCase();
@@ -75,7 +83,31 @@ export function resolveDownload(pathname: string): StaticFileResult | null {
   };
 }
 
+export function resolveAdminStatic(pathname: string): StaticFileResult | null {
+  if (pathname !== '/admin' && !pathname.startsWith('/admin/')) return null;
+  const root = adminDistRoot();
+  const indexPath = path.join(root, 'index.html');
+  if (!fs.existsSync(indexPath)) return null;
+  const relative = pathname === '/admin' || pathname === '/admin/' ? 'index.html' : pathname.slice('/admin/'.length);
+  const full = path.normalize(path.join(root, relative));
+  if (!full.startsWith(root)) return null;
+  if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+    return {
+      filePath: full,
+      contentType: contentTypeFor(full),
+      cacheControl: cacheControlFor(full),
+    };
+  }
+  return {
+    filePath: indexPath,
+    contentType: MIME['.html'],
+    cacheControl: 'no-store',
+  };
+}
+
 export function resolveStatic(pathname: string): StaticFileResult | null {
+  const admin = resolveAdminStatic(pathname);
+  if (admin) return admin;
   const filePath = safeDistFile(pathname);
   if (!filePath) return null;
   if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {

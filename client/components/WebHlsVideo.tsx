@@ -1,7 +1,12 @@
 import { createElement, forwardRef, useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import { View } from 'react-native';
 import type { VideoSource } from 'expo-video';
-import { bindWebHlsStream, domVideoStyle } from './WebHlsVideo.logical';
+import {
+  bindWebHlsStream,
+  domVideoStyle,
+  rememberPlaybackTime,
+  webHlsStreamIdentity,
+} from './WebHlsVideo.logical';
 import { webHlsVideoStyles } from './WebHlsVideo.style';
 import type { WebHlsVideoHandle, WebHlsVideoProps } from './WebHlsVideo.type';
 
@@ -19,10 +24,13 @@ export const WebHlsVideo = forwardRef<WebHlsVideoHandle, WebHlsVideoProps>(funct
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamUrlRef = useRef(streamUrl);
   const onReadyRef = useRef(onReady);
   const onFatalRef = useRef(onFatal);
+  streamUrlRef.current = streamUrl;
   onReadyRef.current = onReady;
   onFatalRef.current = onFatal;
+  const streamIdentity = webHlsStreamIdentity(streamUrl);
 
   useImperativeHandle(ref, () => ({
     nativeRef: videoRef,
@@ -32,11 +40,15 @@ export const WebHlsVideo = forwardRef<WebHlsVideoHandle, WebHlsVideoProps>(funct
     const video = videoRef.current;
     if (!video) return;
     const seekAt = pendingSeekRef.current;
-    return bindWebHlsStream(player, video, streamUrl, seekAt, {
+    const stop = bindWebHlsStream(player, video, streamUrlRef.current, seekAt, {
       onReady: () => onReadyRef.current?.(),
       onFatal: () => onFatalRef.current?.(),
     });
-  }, [player, streamUrl, attachKey, pendingSeekRef]);
+    return () => {
+      rememberPlaybackTime(video, pendingSeekRef);
+      stop();
+    };
+  }, [player, streamIdentity, attachKey, pendingSeekRef]);
 
   return (
     <View style={[webHlsVideoStyles.host, style]} pointerEvents="box-none">

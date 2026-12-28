@@ -41,8 +41,9 @@ import { MediaadSlot } from '../../components/MediaadSlot';
 import VideoPlayer from '../../components/VideoPlayer';
 import {
   continuePlaybackFromParams,
+  livePlaybackTime,
   paramString,
-  resumeAtForUri,
+  resumeAtForSourceChange,
   savedResumeFromParams,
   useTitleAutoplay,
   wantsContinueAutoplay,
@@ -106,6 +107,7 @@ export default function TitleScreen() {
   const item = detail ?? indexItem;
   const favorited = item ? isFavorite(item.imdbId) : false;
   const [playback, setPlayback] = useState<ActivePlayback | null>(null);
+  const playbackTimeRef = useRef(0);
   const [playerFullscreen, setPlayerFullscreen] = useState(false);
   const [posterFailed, setPosterFailed] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
@@ -173,6 +175,7 @@ export default function TitleScreen() {
 
   useEffect(() => {
     setPlayback(null);
+    playbackTimeRef.current = 0;
     setPlayerFullscreen(false);
     setPosterFailed(false);
     episodeQueue.current = null;
@@ -265,7 +268,13 @@ export default function TitleScreen() {
       title: formatQualityLabel(source.title),
       edition: source.edition,
       key,
-      resumeAt: resumeAtForUri(savedResume, source.url),
+      resumeAt: resumeAtForSourceChange({
+        playing: Boolean(playback),
+        keepPosition: Boolean(playback),
+        currentTime: livePlaybackTime(playbackTimeRef.current),
+        saved: savedResume,
+        nextUri: source.url,
+      }),
     });
   };
 
@@ -291,7 +300,13 @@ export default function TitleScreen() {
       key: episode.url,
       episodeIndex: place.index,
       episodeCount: place.count,
-      resumeAt: resumeAtForUri(savedResume, episode.url),
+      resumeAt: resumeAtForSourceChange({
+        playing: Boolean(playback),
+        keepPosition: Boolean(playback) && playback?.episodeIndex === place.index,
+        currentTime: livePlaybackTime(playbackTimeRef.current),
+        saved: savedResume,
+        nextUri: episode.url,
+      }),
     });
   };
 
@@ -430,6 +445,7 @@ export default function TitleScreen() {
                   nextKind === 'season' ? strings.nextSeason : strings.nextEpisode
                 }
                 onProgress={({ currentTime, duration }) => {
+                  playbackTimeRef.current = currentTime;
                   recordProgress({
                     imdbId: item.imdbId,
                     uri: playback.uri,

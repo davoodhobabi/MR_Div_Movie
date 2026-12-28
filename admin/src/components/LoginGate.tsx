@@ -15,6 +15,15 @@ export function LoginGate(props: LoginGateProps) {
       >
         <h1 style={styles.title}>ورود ادمین</h1>
         <p style={styles.hint}>برای دیدن چک‌های سرور و پیام کاربران وارد شو.</p>
+        <input
+          type="text"
+          value={gate.username}
+          onChange={(event) => gate.setUsername(event.target.value)}
+          placeholder="نام کاربری"
+          autoCapitalize="none"
+          autoCorrect="off"
+          style={styles.usernameInput}
+        />
         <div style={styles.passwordWrap}>
           <input
             type={gate.passwordVisible ? 'text' : 'password'}

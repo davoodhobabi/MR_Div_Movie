@@ -4,6 +4,7 @@ const { spawnSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const CLIENT_ROOT = path.join(ROOT, '..', 'client');
+const ADMIN_ROOT = path.join(ROOT, '..', 'admin');
 const CONFIG_PATH = path.join(ROOT, '.deploy-ftp.json');
 const CLARITY_ID = 'ypeknhok6c';
 const SITE_ORIGIN = 'https://movie.mr-div.ir';
@@ -223,6 +224,11 @@ function collectUploadFiles(entryName, packagePath) {
   walkFiles(path.join(ROOT, 'src'), (full) => {
     const rel = path.relative(ROOT, full).split(path.sep).join('/');
     add(full, rel);
+  });
+
+  walkFiles(path.join(ADMIN_ROOT, 'dist'), (full) => {
+    const rel = path.relative(path.join(ADMIN_ROOT, 'dist'), full).split(path.sep).join('/');
+    add(full, `admin/${rel}`);
   });
 
   add(path.join(ROOT, 'passenger.cjs'), 'server.js');
@@ -456,6 +462,12 @@ function verify(meta, apkSizes) {
   }
   if (!clarity) die('Homepage lost Clarity id.');
 
+  const adminPage = curl(['-L', SITE_ORIGIN + '/admin']);
+  if (adminPage.status !== 0 || !adminPage.stdout || !adminPage.stdout.includes('پنل ادمین')) {
+    die('Admin panel verify failed (/admin).');
+  }
+  console.log('admin /admin ok');
+
   const health = curl([SITE_ORIGIN + '/health']);
   if (health.status !== 0 || !health.stdout) die('Health endpoint unreachable.');
   console.log('health', health.stdout.trim().slice(0, 280));
@@ -516,6 +528,14 @@ function main() {
     console.log('==> expo export -p web');
     run('npx', ['expo', 'export', '-p', 'web'], { cwd: CLIENT_ROOT });
     run('node', ['scripts/write-web-version.cjs'], { cwd: CLIENT_ROOT });
+  }
+  console.log('==> admin build');
+  run('npm', ['run', 'build'], {
+    cwd: ADMIN_ROOT,
+    env: { ...process.env, VITE_API_ORIGIN: SITE_ORIGIN },
+  });
+  if (!fs.existsSync(path.join(ADMIN_ROOT, 'dist', 'index.html'))) {
+    die('admin/dist/index.html missing — admin build failed');
   }
   if (!skipApks) {
     const distDownloads = path.join(CLIENT_ROOT, 'dist', 'downloads');

@@ -4,7 +4,7 @@ import path from 'node:path';
 export const PROJECT_ROOT = path.resolve(import.meta.dir, '..');
 export const SIBLING_APP_ROOT = path.resolve(PROJECT_ROOT, '..', 'client');
 
-function applyEnvFile(file: string) {
+function applyEnvFile(file: string, override: boolean) {
   if (!fs.existsSync(file)) return;
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     const trimmed = line.trim();
@@ -19,13 +19,13 @@ function applyEnvFile(file: string) {
     ) {
       value = value.slice(1, -1);
     }
-    if (!process.env[key]) process.env[key] = value;
+    if (override || !process.env[key]) process.env[key] = value;
   }
 }
 
 export function loadEnv() {
-  applyEnvFile(path.join(PROJECT_ROOT, '.env'));
-  applyEnvFile(path.join(SIBLING_APP_ROOT, '.env'));
+  applyEnvFile(path.join(PROJECT_ROOT, '.env'), true);
+  applyEnvFile(path.join(SIBLING_APP_ROOT, '.env'), false);
 }
 
 export function catalogDataDir() {

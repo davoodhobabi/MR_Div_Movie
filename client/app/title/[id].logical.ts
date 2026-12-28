@@ -4,6 +4,7 @@ import type { CatalogEdition } from '../../lib/catalog/types';
 import { sameMediaUri } from '../../lib/catalog/videoSource';
 import type {
   ActivePlayback,
+  ResumeAtForSourceChange,
   SavedResume,
   TitleResumeParams,
 } from './[id].type';
@@ -35,6 +36,22 @@ export function savedResumeFromParams(params: TitleResumeParams): SavedResume | 
 export function resumeAtForUri(saved: SavedResume | null, uri: string) {
   if (!saved || !sameMediaUri(saved.uri, uri)) return undefined;
   return saved.at;
+}
+
+export function livePlaybackTime(fallback: number) {
+  if (typeof document !== 'undefined') {
+    const video = document.querySelector('video');
+    const time = video && Number.isFinite(video.currentTime) ? video.currentTime : 0;
+    if (time > 1) return time;
+  }
+  return Number.isFinite(fallback) && fallback > 1 ? fallback : 0;
+}
+
+export function resumeAtForSourceChange(input: ResumeAtForSourceChange) {
+  if (input.playing && input.keepPosition && input.currentTime > 1) {
+    return input.currentTime;
+  }
+  return resumeAtForUri(input.saved, input.nextUri);
 }
 
 export function continuePlaybackFromParams(

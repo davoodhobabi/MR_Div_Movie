@@ -18,8 +18,17 @@ const inflight = new Map();
 const segmentCache = new Map();
 const segmentJobs = new Map();
 const encodePools = new Map();
-const BUFFER_AHEAD_SECONDS = 20;
-const ENCODE_SLOTS = 2;
+const BUFFER_AHEAD_SECONDS = 60;
+const ENCODE_SLOTS = 1;
+const PREFETCH_SLOTS = 1;
+const WINDOW_SEGMENTS = 18;
+const SEGMENT_CACHE_LIMIT = 96;
+const DISK_SESSION_LIMIT = 12;
+const SEGMENT_FILE_PREFIX = 'v16';
+const SEGMENT_WAIT_MS = 22000;
+const SEGMENT_ATTEMPT_TIMEOUT_MS = 40000;
+const WINDOW_TIMEOUT_MS = 120000;
+const WINDOW_SEGMENT_TIMEOUT_MS = 30000;
 
 function sendJson(res: CompatResponse, status: number, body: unknown) {
   res.statusCode = status;
@@ -68,36 +77,73 @@ function loadMeta(id: string) {
 }
 
 function diskSegment(id: string, index: number) {
-  return path.join(SEG_DIR, id, `v10-${index}.ts`);
+  return path.join(SEG_DIR, id, `${SEGMENT_FILE_PREFIX}-${index}.ts`);
+}
+
+function diskSegmentMark(id: string, index: number) {
+  return path.join(SEG_DIR, id, `${SEGMENT_FILE_PREFIX}-${index}.ok`);
+}
+
+function markDiskSegment(id: string, index: number) {
+  try {
+    fs.writeFileSync(diskSegmentMark(id, index), '1');
+  } catch {
+  }
+}
+
+function pruneDiskSessions() {
+  try {
+    if (!fs.existsSync(SEG_DIR)) return;
+    const dirs = fs
+      .readdirSync(SEG_DIR)
+      .map((name) => {
+        const full = path.join(SEG_DIR, name);
+        try {
+          const stat = fs.statSync(full);
+          return stat.isDirectory() ? { full, mtime: stat.mtimeMs } : null;
+        } catch {
+          return null;
+        }
+      })
+      .filter((row): row is { full: string; mtime: number } => !!row)
+      .sort((a, b) => b.mtime - a.mtime);
+    for (const row of dirs.slice(DISK_SESSION_LIMIT)) {
+      fs.rmSync(row.full, { recursive: true, force: true });
+    }
+  } catch {
+  }
 }
 
 function readDiskSegment(id: string, index: number) {
   try {
     const file = diskSegment(id, index);
-    if (!fs.existsSync(file)) return null;
+    if (!fs.existsSync(file) || !fs.existsSync(diskSegmentMark(id, index))) return null;
     const body = fs.readFileSync(file);
-    return body.length > 187 ? body : null;
+    if (body.length <= 187) return null;
+    if (!segmentPtsMatches(body, index * 10)) return null;
+    return body;
   } catch {
     return null;
   }
 }
 
 function writeDiskSegment(id: string, index: number, body: unknown) {
-  if (index > 1) return;
   try {
     const dir = path.join(SEG_DIR, id);
     fs.mkdirSync(dir, { recursive: true });
-    for (const version of ['v7', 'v8', 'v9']) {
+    for (const version of ['v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15']) {
       const stale = path.join(dir, `${version}-${index}.ts`);
       if (fs.existsSync(stale)) fs.unlinkSync(stale);
     }
     fs.writeFileSync(diskSegment(id, index), body as Buffer);
+    markDiskSegment(id, index);
+    pruneDiskSessions();
   } catch {
   }
 }
 function remember(key: string, body: unknown) {
   segmentCache.set(key, body);
-  while (segmentCache.size > 12) {
+  while (segmentCache.size > SEGMENT_CACHE_LIMIT) {
     const oldest = segmentCache.keys().next().value;
     segmentCache.delete(oldest);
   }
@@ -328,7 +374,7 @@ async function segmentAttemptList(session: any, start: number) {
   const fast = segmentInputHeadFast(session, start, inputUrl, headerBlock);
   const tails =
     start > 0.05
-      ? [segmentMpegTailOffset(start), segmentMpegTail()]
+      ? [segmentMpegTailOffset(start)]
       : [segmentMpegTail()];
   const vPlain = segmentVideoMapEncodePlain(session);
   const vTimeline = segmentVideoMapEncode(session, start);
@@ -336,7 +382,7 @@ async function segmentAttemptList(session: any, start: number) {
   const heads = [fast, accurate];
     const attempts: Array<{ argv: string[]; timeoutMs: number }> = [];
   const seen = new Set();
-  const timeoutMs = start > 0.05 ? 150000 : 90000;
+  const timeoutMs = SEGMENT_ATTEMPT_TIMEOUT_MS;
   const add = (head: any, videoArgs: any, audioIndex: number, audioMode: any, tail: any, attemptTimeout: any) => {
     const argv = [
       ...head,
@@ -350,8 +396,10 @@ async function segmentAttemptList(session: any, start: number) {
     attempts.push({ argv, timeoutMs: attemptTimeout });
   };
   const audioIndices = [...new Set([session.audioIndex || 0, 0])];
-  const canCopyAudio =
-    start < 0.05 && ['aac', 'mp3', 'ac3', 'eac3', 'alac'].includes(session.audio || '');
+  const canCopyAudio = ['aac', 'mp3', 'ac3', 'eac3', 'alac'].includes(session.audio || '');
+  if (vCopy && start < 0.05) {
+    add(fast, vCopy, 0, canCopyAudio ? 'copy' : 'aac', segmentMpegTail(), 45000);
+  }
   for (const head of heads) {
     for (const audioIndex of audioIndices) {
       add(head, vTimeline, audioIndex, 'aac', segmentMpegTail(), timeoutMs);
@@ -363,16 +411,48 @@ async function segmentAttemptList(session: any, start: number) {
       }
       if (!session.audio) add(head, vPlain, 0, 'silent', tail, timeoutMs);
     }
-    if (canCopyAudio) {
+    if (canCopyAudio && start < 0.05) {
       for (const audioIndex of audioIndices) {
         add(head, vPlain, audioIndex, 'copy', segmentMpegTail(), timeoutMs);
-      }
-      if (vCopy) {
-        add(head, vCopy, 0, 'copy', segmentMpegTail(), 60000);
       }
     }
   }
   return attempts;
+}
+
+function mpegtsFirstPts(body: unknown) {
+  if (!Buffer.isBuffer(body) || body.length < 188) return null;
+  for (let off = 0; off + 188 <= body.length; off += 188) {
+    if (body[off] !== 0x47) continue;
+    if ((body[off + 1] & 0x40) === 0) continue;
+    const adapt = (body[off + 3] >> 4) & 0x3;
+    if (adapt === 0 || adapt === 2) continue;
+    let start = off + 4;
+    if (adapt === 3) start += 1 + body[off + 4];
+    if (start + 14 > off + 188) continue;
+    if (body[start] !== 0 || body[start + 1] !== 0 || body[start + 2] !== 1) continue;
+    if ((body[start + 7] & 0x80) === 0) continue;
+    const b0 = body[start + 9];
+    const b1 = body[start + 10];
+    const b2 = body[start + 11];
+    const b3 = body[start + 12];
+    const b4 = body[start + 13];
+    const pts =
+      (b0 & 0x0e) * 536870912 +
+      b1 * 4194304 +
+      (b2 & 0xfe) * 16384 +
+      b3 * 128 +
+      (b4 & 0xfe) / 2;
+    return pts / 90000;
+  }
+  return null;
+}
+
+function segmentPtsMatches(body: unknown, start: number) {
+  const pts = mpegtsFirstPts(body);
+  if (pts == null || !Number.isFinite(pts)) return false;
+  if (start < 0.05) return pts >= 0 && pts < 3;
+  return Math.abs(pts - start) <= 2.5;
 }
 
 function mpegtsHasAudio(body: unknown) {
@@ -443,6 +523,9 @@ async function transcodeSegment(ffmpeg: string, session: any, start: number) {
           tail || (session.audio && body.length >= 188 ? 'missing_audio' : `empty_${result.status}`),
         );
       }
+      if (!segmentPtsMatches(body, start)) {
+        throw new Error('segment_pts');
+      }
       return body;
     } catch (err: any) {
       if (err instanceof Error && err.message === 'TOO_LARGE') {
@@ -483,7 +566,7 @@ async function ensureSession(target: string, audioIndex: number) {
   const requested = Number.isFinite(audioIndex) ? Math.max(0, audioIndex) : 0;
   const id = crypto
     .createHash('sha1')
-    .update(`enc19:${requested}:${target}`)
+    .update(`enc25:${requested}:${target}`)
     .digest('hex')
     .slice(0, 16);
   const existing = sessions.get(id);
@@ -534,33 +617,248 @@ async function ensureSession(target: string, audioIndex: number) {
   }
 }
 
-function loadSegment(session: any, index: number) {
+const windowJobs = new Map();
+const windowState = new Map();
+
+function diskSegmentSize(id: string, index: number) {
+  try {
+    const file = diskSegment(id, index);
+    if (!fs.existsSync(file)) return 0;
+    return fs.statSync(file).size;
+  } catch {
+    return 0;
+  }
+}
+
+function segmentFileReady(
+  id: string,
+  index: number,
+  windowDone: boolean,
+  windowEnd: number,
+  previousSize = 0,
+) {
+  try {
+    const file = diskSegment(id, index);
+    if (!fs.existsSync(file)) return null;
+    const raw = fs.readFileSync(file);
+    const body = raw.length > 187 ? raw : null;
+    if (!body) return null;
+    if (!segmentPtsMatches(body, index * 10)) return null;
+    if (windowDone) return body;
+    if (index >= windowEnd - 1) return null;
+    if (!fs.existsSync(diskSegment(id, index + 1))) return null;
+    if (previousSize > 0 && body.length === previousSize) return body;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function runFfmpegWindow(ffmpeg: string, session: any, startIndex: number, count: number) {
+  const start = segmentStart(session, startIndex);
+  const step = session.stepMs / 1000;
+  const duration = Math.min(count * step, Math.max(0.001, session.duration - start));
+  const { url: inputUrl, headers: headerBlock } = await ffmpegHttpsInput(session.target);
+  const dir = path.join(SEG_DIR, String(session.id));
+  fs.mkdirSync(dir, { recursive: true });
+  for (let cursor = startIndex; cursor < startIndex + count; cursor += 1) {
+    const stale = diskSegment(String(session.id), cursor);
+    const staleMark = diskSegmentMark(String(session.id), cursor);
+    if (fs.existsSync(stale)) fs.unlinkSync(stale);
+    if (fs.existsSync(staleMark)) fs.unlinkSync(staleMark);
+  }
+  const pattern = path.join(dir, `${SEGMENT_FILE_PREFIX}-%d.ts`);
+  const preroll = start > 0 ? Math.min(5, start) : 0;
+  const inputSeek = Math.max(0, start - preroll);
+  const outputSeek = start - inputSeek;
+  const argv = [
+    ffmpeg,
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-nostdin',
+    '-user_agent',
+    USER_AGENT,
+    '-headers',
+    headerBlock,
+    ...segmentHttpInputOpts(),
+    '-ss',
+    inputSeek.toFixed(3),
+    '-i',
+    inputUrl,
+    '-ss',
+    outputSeek.toFixed(3),
+    '-t',
+    duration.toFixed(3),
+    '-map',
+    '0:v:0',
+    ...segmentTimelineVideo(start),
+    ...segmentVideoEncodeArgs(session),
+    ...(session.audio
+      ? [
+          '-map',
+          `0:a:${session.audioIndex || 0}`,
+          ...segmentTimelineAudio(start),
+          '-c:a',
+          'aac',
+          '-b:a',
+          '96k',
+          '-ac',
+          '2',
+        ]
+      : ['-an']),
+    '-f',
+    'segment',
+    '-segment_time',
+    step.toFixed(3),
+    '-segment_start_number',
+    String(startIndex),
+    '-reset_timestamps',
+    '0',
+    '-segment_format',
+    'mpegts',
+    pattern,
+  ];
+  const proc = Bun.spawn(argv, {
+    stdin: 'ignore',
+    stdout: 'ignore',
+    stderr: 'pipe',
+  });
+  const timer = setTimeout(() => {
+    proc.kill('SIGKILL');
+  }, Math.max(WINDOW_TIMEOUT_MS, count * WINDOW_SEGMENT_TIMEOUT_MS));
+  try {
+    const stderr = await new Response(proc.stderr).text();
+    const status = await proc.exited;
+    if (status !== 0) {
+      throw new Error(stderr.trim().slice(-320) || `window_${status}`);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function ensureWindow(session: any, index: number, priority = 0) {
+  const id = String(session.id);
+  const existing = windowState.get(id);
+  if (existing && index >= existing.from && index < existing.to) {
+    return existing.job;
+  }
+  const ffmpeg = getFfmpegPath();
+  if (!ffmpeg) return Promise.reject(new Error('FFMPEG_MISSING'));
+  const last = segmentCount(session);
+  const count = Math.min(WINDOW_SEGMENTS, Math.max(1, last - index));
+  const previous = windowJobs.get(id) || Promise.resolve();
+  const state = {
+    from: index,
+    to: index + count,
+    done: false,
+    job: Promise.resolve(),
+  };
+  const job = previous
+    .catch(() => {})
+    .then(() =>
+      scheduleEncode(
+        id,
+        async () => {
+          try {
+            await runFfmpegWindow(ffmpeg, session, index, count);
+            for (let cursor = index; cursor < index + count; cursor += 1) {
+              const file = diskSegment(id, cursor);
+              const body = fs.existsSync(file) ? fs.readFileSync(file) : null;
+              if (!body || body.length < 188 || (session.audio && !mpegtsHasAudio(body))) {
+                throw new Error('window_segment');
+              }
+              if (!segmentPtsMatches(body, segmentStart(session, cursor))) {
+                throw new Error('window_pts');
+              }
+              remember(`${id}:${cursor}`, body);
+              markDiskSegment(id, cursor);
+            }
+          } finally {
+            state.done = true;
+          }
+        },
+        priority,
+      ),
+    );
+  state.job = job;
+  windowState.set(id, state);
+  windowJobs.set(id, job);
+  return job.finally(() => {
+    if (windowJobs.get(id) === job) windowJobs.delete(id);
+  });
+}
+
+async function waitForWindowSegment(session: any, index: number, priority: number) {
+  const id = String(session.id);
+  const windowJob = ensureWindow(session, index, priority);
+  const started = Date.now();
+  let previousSize = 0;
+  while (Date.now() - started < WINDOW_TIMEOUT_MS) {
+    const state = windowState.get(id);
+    const ready = segmentFileReady(
+      id,
+      index,
+      Boolean(state?.done && index >= (state?.from || 0) && index < (state?.to || 0)),
+      state?.to || index + 1,
+      previousSize,
+    );
+    previousSize = diskSegmentSize(id, index);
+    if (ready) {
+      remember(`${id}:${index}`, ready);
+      return ready;
+    }
+    const finished = await Promise.race([
+      windowJob.then(() => true, () => true),
+      new Promise((resolve) => setTimeout(() => resolve(false), 200)),
+    ]);
+    if (finished) {
+      const body = readDiskSegment(id, index);
+      if (body && (!session.audio || mpegtsHasAudio(body)) && segmentPtsMatches(body, segmentStart(session, index))) {
+        remember(`${id}:${index}`, body);
+        return body;
+      }
+      break;
+    }
+  }
+  const ffmpeg = getFfmpegPath();
+  if (!ffmpeg) throw new Error('FFMPEG_MISSING');
+  const start = segmentStart(session, index);
+  const body = await transcodeSegment(ffmpeg, session, start);
+  remember(`${id}:${index}`, body);
+  writeDiskSegment(id, index, body);
+  return body;
+}
+
+function loadSegment(session: any, index: number, priority = 0) {
   const start = segmentStart(session, index);
   if (start >= session.duration) return Promise.reject(new Error('SEGMENT'));
   const key = `${session.id}:${index}`;
-    const cached = segmentCache.get(key) || readDiskSegment(String(session.id), index);
-  if (cached) {
+  const cached = segmentCache.get(key);
+  if (cached && segmentPtsMatches(cached, start)) {
     remember(key, cached);
     return Promise.resolve(cached);
   }
+  const state = windowState.get(String(session.id));
+  const disk =
+    state && index >= state.from && index < state.to
+      ? segmentFileReady(String(session.id), index, Boolean(state.done), state.to)
+      : readDiskSegment(String(session.id), index);
+  if (disk && segmentPtsMatches(disk, start)) {
+    remember(key, disk);
+    return Promise.resolve(disk);
+  }
   const pending = segmentJobs.get(key);
   if (pending) return pending;
-  const ffmpeg = getFfmpegPath();
-  if (!ffmpeg) return Promise.reject(new Error('FFMPEG_MISSING'));
-  const job = scheduleEncode(String(session.id), () =>
-    transcodeSegment(ffmpeg, session, start).then((body: Buffer) => {
-      remember(key, body);
-      writeDiskSegment(String(session.id), index, body);
-      return body;
-    }),
-  ).finally(() => {
+  const job = waitForWindowSegment(session, index, priority).finally(() => {
     if (segmentJobs.get(key) === job) segmentJobs.delete(key);
   });
   segmentJobs.set(key, job);
   return job;
 }
 
-function scheduleEncode(sessionId: string, task: () => Promise<unknown>) {
+function scheduleEncode(sessionId: string, task: () => Promise<unknown>, priority = 0) {
   let pool = encodePools.get(sessionId);
   if (!pool) {
     pool = { active: 0, queue: [] };
@@ -574,13 +872,24 @@ function scheduleEncode(sessionId: string, task: () => Promise<unknown>) {
         .then(resolve, reject)
         .finally(() => {
           pool.active -= 1;
-          const next = pool.queue.shift();
-          if (next) next();
-          else if (pool.active === 0) encodePools.delete(sessionId);
+          while (pool.queue.length) {
+            const next = pool.queue[0];
+            const nextLimit = next.priority > 0 ? PREFETCH_SLOTS : ENCODE_SLOTS;
+            if (pool.active >= nextLimit) break;
+            pool.queue.shift();
+            next.start();
+          }
+          if (pool.active === 0 && pool.queue.length === 0) encodePools.delete(sessionId);
         });
     };
-    if (pool.active < ENCODE_SLOTS) start();
-    else pool.queue.push(start);
+    const slotLimit = priority > 0 ? PREFETCH_SLOTS : ENCODE_SLOTS;
+    if (pool.active < slotLimit) start();
+    else {
+      const item = { priority, start };
+      const at = pool.queue.findIndex((queued: { priority: number }) => queued.priority > priority);
+      if (at < 0) pool.queue.push(item);
+      else pool.queue.splice(at, 0, item);
+    }
   });
 }
 
@@ -590,7 +899,7 @@ function prefetchAhead(session: any, index: number) {
   for (let offset = 1; offset <= count; offset += 1) {
     const next = index + offset;
     if (next >= last) break;
-    loadSegment(session, next).catch(() => {});
+    loadSegment(session, next, 1).catch(() => {});
   }
 }
 
@@ -610,6 +919,24 @@ function sendPlaylist(req: CompatRequest, res: CompatResponse, session: any) {
   res.end(body);
 }
 
+function waitForSegment(job: Promise<unknown>, waitMs: number) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error('SEGMENT_WAIT'));
+    }, waitMs);
+    job.then(
+      (body) => {
+        clearTimeout(timer);
+        resolve(body);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 async function sendSegment(req: CompatRequest, res: CompatResponse, session: any, index: number) {
   if (!session.stepMs || segmentStart(session, index) >= session.duration) {
     sendJson(res, 404, { error: 'SEGMENT' });
@@ -617,13 +944,27 @@ async function sendSegment(req: CompatRequest, res: CompatResponse, session: any
   }
   let body: Buffer;
   try {
-    body = (await loadSegment(session, index)) as Buffer;
+    body = (await waitForSegment(loadSegment(session, index, 0), SEGMENT_WAIT_MS)) as Buffer;
   } catch (err: any) {
-    sendJson(res, 502, {
-      error: 'SEGMENT_FAIL',
-      detail: err instanceof Error ? err.message : 'segment',
-    });
-    return;
+    if (err instanceof Error && err.message === 'SEGMENT_WAIT') {
+      res.setHeader('Retry-After', '1');
+      sendJson(res, 503, { error: 'SEGMENT_WAIT' });
+      return;
+    }
+    try {
+      body = (await waitForSegment(loadSegment(session, index, 0), SEGMENT_WAIT_MS)) as Buffer;
+    } catch (retryErr: any) {
+      if (retryErr instanceof Error && retryErr.message === 'SEGMENT_WAIT') {
+        res.setHeader('Retry-After', '1');
+        sendJson(res, 503, { error: 'SEGMENT_WAIT' });
+        return;
+      }
+      sendJson(res, 502, {
+        error: 'SEGMENT_FAIL',
+        detail: retryErr instanceof Error ? retryErr.message : 'segment',
+      });
+      return;
+    }
   }
   prefetchAhead(session, index);
   res.statusCode = 200;

@@ -1,0 +1,8 @@
+---
+description: Use when the user asks to check or fix playback quality, or reports subtitle, audio, video, stall, resume, or token-refresh playback problems. Load the playback-quality skill and docs/domains/playback/quality.md and check every item.
+alwaysApply: false
+---
+
+# کیفیت پخش
+
+اسکیل `.agents/skills/playback-quality/SKILL.md` و فهرست `docs/domains/playback/quality.md` را بخوان و همهٔ موارد را روی نشست واقعی بررسی کن.

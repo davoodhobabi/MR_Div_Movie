@@ -38,6 +38,7 @@ import {
 } from '../lib/catalog/videoSource';
 import { webMediaHlsMetaUrl, webMediaHlsUrl } from '../lib/catalog/webProxy';
 import { authorizedFetch } from '../lib/auth/http';
+import { sameMediaStream, withoutMediaToken } from '../lib/auth/memory';
 import { isAndroidTv } from '../lib/tv';
 import {
   loadNativeHlsSubtitles,
@@ -151,12 +152,13 @@ export function VideoPlayer({
   const hlsStreamUrl = webHls
     ? webMediaHlsUrl(originalUrl, audioIndex)
     : originalUrl;
+  const hlsStreamIdentity = withoutMediaToken(hlsStreamUrl);
   const expoPlayerSource = useMemo(() => {
     if (webHls && Platform.OS === 'web') {
       return webHlsPlayerSource(originalUrl);
     }
     return playbackSource(hlsStreamUrl, webHls);
-  }, [originalUrl, webHls, hlsStreamUrl]);
+  }, [originalUrl, webHls, audioIndex, hlsStreamIdentity]);
   const nativeHls = webHls && Platform.OS === 'android';
   const [overlayTracks, setOverlayTracks] = useState<NativeHlsSubtitleTrack[]>([]);
   const [overlayCue, setOverlayCue] = useState('');
@@ -246,7 +248,10 @@ export function VideoPlayer({
 
   const hookedSourceRef = useRef(hlsStreamUrl);
   useEffect(() => {
-    if (hookedSourceRef.current === hlsStreamUrl) return;
+    if (sameMediaStream(hookedSourceRef.current, hlsStreamUrl)) {
+      hookedSourceRef.current = hlsStreamUrl;
+      return;
+    }
     hookedSourceRef.current = hlsStreamUrl;
     if (webHls && Platform.OS === 'web') {
       setError(null);
@@ -261,7 +266,7 @@ export function VideoPlayer({
     } catch {
       // Playback can still start from the source passed to useVideoPlayer.
     }
-  }, [player, hlsStreamUrl, webHls]);
+  }, [player, hlsStreamUrl, hlsStreamIdentity, webHls]);
 
   useEffect(() => {
     if (!webHls) return;
@@ -307,7 +312,7 @@ export function VideoPlayer({
         video.removeEventListener('playing', markStarted);
       });
     };
-  }, [hlsStreamUrl]);
+  }, [hlsStreamIdentity]);
 
   // setup() often runs before <video> mounts, so play() is a no-op; retry after mount.
   useEffect(() => {
@@ -408,7 +413,7 @@ export function VideoPlayer({
     } catch {
       // The element may not be mounted yet.
     }
-  }, [player, rate, volume, muted, hlsStreamUrl]);
+  }, [player, rate, volume, muted, hlsStreamIdentity]);
 
   useEffect(() => {
     if (!useCustomControls) return;
@@ -449,7 +454,7 @@ export function VideoPlayer({
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, [player, hlsStreamUrl]);
+  }, [player, hlsStreamIdentity]);
 
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;

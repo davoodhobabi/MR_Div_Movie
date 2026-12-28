@@ -1,7 +1,10 @@
 import Hls from 'hls.js';
-import type { AttachWebHlsHooks, HlsFragState } from './attachWebHls.type';
+import { applyMediaToken } from '../auth/memory';
+import type { AttachWebHlsHooks, BufferedRange, HlsFragState } from './attachWebHls.type';
 import {
   hlsResumeLoadPosition,
+  playbackNeedsReload,
+  playbackResumeLoadPosition,
   unexpectedPlaybackReset,
   useNativeHlsPlayback,
 } from './attachWebHls.logical';
@@ -37,7 +40,7 @@ export async function attachWebHls(
 ): Promise<() => void> {
   let disposed = false;
   if (useNativeHlsPlayback(video)) {
-    video.src = url;
+    video.src = applyMediaToken(url);
     const onNativeReady = () => {
       if (disposed) return;
       if (seekTo > 1) video.currentTime = seekTo;
@@ -76,16 +79,37 @@ export async function attachWebHls(
   const startPosition = seekTo > 1 ? seekTo : -1;
   const hls = new Hls({
     startPosition,
-    maxBufferHole: 1,
-    maxBufferLength: 30,
-    maxMaxBufferLength: 60,
-    nudgeMaxRetry: 2,
+    maxBufferHole: 0.4,
+    maxBufferLength: 60,
+    maxMaxBufferLength: 90,
+    nudgeMaxRetry: 0,
     fragLoadingTimeOut: 120000,
     manifestLoadingTimeOut: 30000,
-    fragLoadingMaxRetry: 8,
-    levelLoadingMaxRetry: 4,
+    fragLoadingMaxRetry: 10,
+    levelLoadingMaxRetry: 6,
+    fragLoadPolicy: {
+      default: {
+        maxTimeToFirstByteMs: 120000,
+        maxLoadTimeMs: 120000,
+        timeoutRetry: {
+          maxNumRetry: 4,
+          retryDelayMs: 0,
+          maxRetryDelayMs: 0,
+        },
+        errorRetry: {
+          maxNumRetry: 10,
+          retryDelayMs: 1000,
+          maxRetryDelayMs: 8000,
+        },
+      },
+    },
     stretchShortVideoTrack: false,
-    backBufferLength: 30,
+    backBufferLength: 90,
+    fetchSetup: (context, initParams) => {
+      const next = applyMediaToken(context.url);
+      context.url = next;
+      return new Request(next, initParams);
+    },
   });
   hlsByVideo.set(video, hls);
   let fatal = false;
@@ -94,6 +118,7 @@ export async function attachWebHls(
   let mediaRecoveries = 0;
   let restoring = false;
   let userSeeking = false;
+  let lastClockAt = Date.now();
 
   const restore = (time: number) => {
     if (disposed || restoring || time < 1) return;
@@ -117,10 +142,35 @@ export async function attachWebHls(
   };
 
   hls.attachMedia(video);
-  hls.loadSource(url);
+  hls.loadSource(applyMediaToken(url));
 
+  const readRanges = (): BufferedRange[] => {
+    const ranges: BufferedRange[] = [];
+    for (let index = 0; index < video.buffered.length; index += 1) {
+      ranges.push({
+        start: video.buffered.start(index),
+        end: video.buffered.end(index),
+      });
+    }
+    return ranges;
+  };
+  const resumeLoad = () => {
+    if (disposed) return;
+    try {
+      hls.startLoad(playbackResumeLoadPosition(video.currentTime, lastKnownTime));
+    } catch {
+    }
+    safePlay(video);
+  };
+  const recoverHole = () => {
+    if (disposed) return;
+    if (playbackNeedsReload(readRanges(), video.currentTime, lastKnownTime, userSeeking || video.seeking)) {
+      resumeLoad();
+    }
+  };
   const onClock = () => {
     const current = video.currentTime;
+    lastClockAt = Date.now();
     if (!Number.isFinite(current)) return;
     if (userSeeking || video.seeking) {
       lastKnownTime = current;
@@ -134,14 +184,18 @@ export async function attachWebHls(
   };
   const onSeeking = () => {
     userSeeking = true;
+    lastClockAt = Date.now();
   };
   const onSeeked = () => {
     userSeeking = false;
+    lastClockAt = Date.now();
     if (Number.isFinite(video.currentTime)) lastKnownTime = video.currentTime;
   };
   video.addEventListener('timeupdate', onClock);
   video.addEventListener('seeking', onSeeking);
   video.addEventListener('seeked', onSeeked);
+  video.addEventListener('waiting', recoverHole);
+  video.addEventListener('stalled', recoverHole);
 
   hls.on(Hls.Events.MANIFEST_PARSED, () => {
     if (disposed || fatal) return;
@@ -164,7 +218,8 @@ export async function attachWebHls(
     if (disposed) return;
     if (!data.fatal) {
       if (data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) {
-        safePlay(video);
+        recoverHole();
+        resumeLoad();
       }
       return;
     }
@@ -200,6 +255,8 @@ export async function attachWebHls(
     video.removeEventListener('timeupdate', onClock);
     video.removeEventListener('seeking', onSeeking);
     video.removeEventListener('seeked', onSeeked);
+    video.removeEventListener('waiting', recoverHole);
+    video.removeEventListener('stalled', recoverHole);
     try {
       video.pause();
     } catch {

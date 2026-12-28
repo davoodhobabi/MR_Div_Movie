@@ -453,8 +453,7 @@ function bindSubtitleClock(video: HTMLVideoElement) {
 
   const paint = () => {
     if (stopped) return;
-    const visible =
-      !video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+    const visible = video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
     const time = Number.isFinite(video.currentTime) ? video.currentTime : 0;
     paintSubtitle(video, time, visible);
   };
